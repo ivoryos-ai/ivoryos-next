@@ -2317,9 +2317,20 @@ def list_workflows():
             print(f"Could not time workflows: {e}")
             timings = {}
 
+        # Who each workflow reaches and what has changed under it, in one walk for the listing.
+        try:
+            overview = wf.link_overview(WORKFLOWS_DIR, bodies)
+        except Exception as e:
+            print(f"Could not read the workflow links: {e}")
+            overview = {}
+
         summaries = []
         for name in names:
             summary = _workflow_summary(name)
+            # Everyone a change to this one reaches, through other workflows too (`linked_by`
+            # below stays the direct ones), and the workflows it uses that have changed.
+            summary["used_by"] = (overview.get(name) or {}).get("users", [])
+            summary["link_changes"] = (overview.get(name) or {}).get("changes", [])
             # Computed from the already-loaded bodies rather than re-reading every file per
             # workflow — this is O(n^2) over a lab's workflow library either way, but n is small
             # and one pass of disk reads keeps it cheap.
@@ -2382,6 +2393,14 @@ async def expand_workflow_preview(req: Request):
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
 
+    # Beside each link followed, the newest saved version: the preview is the last thing read
+    # before a run, so it is where "this runs v1, and v2 is saved" has to be said.
+    for entry in resolved:
+        try:
+            entry["head_version"] = wf.head_version(WORKFLOWS_DIR, entry["name"])
+        except WorkflowError:
+            entry["head_version"] = None
+
     return {
         "prep": prep,
         "sequence": main,
@@ -2394,6 +2413,62 @@ async def expand_workflow_preview(req: Request):
             "total": len(prep) + len(main) + len(cleanup),
         },
     }
+
+
+def _link_map(name=None, body=None, version=None):
+    """`wf.link_map`, with each workflow on it marked when it no longer runs on this deck."""
+    schemas = getattr(app.state, "instrument_schemas", {})
+    fingerprint = getattr(app.state, "schema_fingerprint", "")
+    known = wf.list_workflow_names(WORKFLOWS_DIR)
+
+    def head_of(other):
+        try:
+            return wf.read_head(WORKFLOWS_DIR, other)
+        except WorkflowError:
+            return None
+
+    def describe(node_name, node_body):
+        try:
+            verdict = compatibility.check(
+                node_name, node_body, schemas, fingerprint, known, resolve_workflow=head_of)
+        except Exception:
+            return {}
+        return {"runs": verdict.get("status") != "broken"}
+
+    return wf.link_map(WORKFLOWS_DIR, name, body=body, version=version, describe=describe)
+
+
+@app.post("/api/workflow-links")
+async def workflow_links_for_body(req: Request):
+    """The link map of a workflow as it is being edited: `{name?, version?, body?}`.
+
+    `body` is the canvas, saved or not (`prep`/`script`/`cleanup`). Without it this is
+    `GET /api/workflows/{name}/links`. Its own path rather than one under `/api/workflows/`,
+    where it would shadow a workflow of that name.
+    """
+    try:
+        data = await req.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "Invalid JSON"})
+    body = data.get("body")
+    try:
+        return _link_map(data.get("name") or None, body if isinstance(body, dict) else None, data.get("version"))
+    except wf.WorkflowNotFound as e:
+        return _workflow_error(e, 404)
+    except WorkflowError as e:
+        return _workflow_error(e)
+
+
+@app.get("/api/workflows/{name}/links")
+def get_workflow_links(name: str, version: int = None):
+    """What this workflow uses, all the way down, and what uses it, all the way up, with the
+    workflows it uses that have changed since (`changes`). See `workflows.link_map`."""
+    try:
+        return _link_map(name, version=version)
+    except wf.WorkflowNotFound as e:
+        return _workflow_error(e, 404)
+    except WorkflowError as e:
+        return _workflow_error(e)
 
 
 @app.put("/api/workflows/{name}/tags")
@@ -2464,7 +2539,13 @@ def get_workflow_dependents(name: str):
     """
     try:
         wf.validate_name(name)
-        return {"name": name, "dependents": wf.dependents(WORKFLOWS_DIR, name)}
+        return {
+            "name": name,
+            # The workflows holding a link to it themselves, as before.
+            "dependents": wf.dependents(WORKFLOWS_DIR, name),
+            # Everyone a change reaches, with the path and whether they follow the newest version.
+            "users": wf.users(WORKFLOWS_DIR, name),
+        }
     except WorkflowError as e:
         return _workflow_error(e)
 
@@ -2543,6 +2624,7 @@ async def save_workflow(name: str, req: Request):
         # without reading it back.
         "body": body,
         "dependents": wf.dependents(WORKFLOWS_DIR, name),
+        "users": wf.users(WORKFLOWS_DIR, name),
     }
 
 

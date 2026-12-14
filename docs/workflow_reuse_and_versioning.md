@@ -261,6 +261,14 @@ steps, as yours* (copy → a group you can edit and reorganise), or *whatever th
 - **The Library can delete a workflow**, honouring the dependents guard: deleting one that others
   link to is refused with those names listed, and forcing past it is a separate, explicit confirm.
 
+- **A chain of links can be seen and walked** (issues 111, 112). A link inside a linked workflow
+  opens in the same drawer, with the way back along the top, and the drawer's Links tab draws what
+  a workflow uses and what uses it, all the way in both directions. The edge does the walk
+  (`workflows.link_map`), following each pinned link at its version, and the same walk feeds the
+  save warning and the Library's "used by" tag, which now count the workflows behind a direct
+  user. When a workflow further down a chain gets a new version, every workflow above it says so
+  (Designer, Library card, run preview) without changing what it runs.
+
 ---
 
 ## 5. Still open

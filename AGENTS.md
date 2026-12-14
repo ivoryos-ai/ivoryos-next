@@ -548,6 +548,41 @@ touching any of this:
   toolbox entry is only ever the head, so previewing that would show steps other than the ones the
   step will actually run.
 
+- **A chain of links is one walk on the edge, and every reader uses it** (2026-12, issues 111 and
+  112; `link_map` / `link_overview` / `users` in `workflows.py`, served at
+  `GET /api/workflows/{name}/links` and, for the canvas as it is being edited,
+  `POST /api/workflow-links`, its own path so it shadows no workflow name; tests
+  `tests/automated/test_workflow_link_map.py`). Workflow 3 links workflow 2, which links
+  workflow 1: everything used to read one hop from the newest bodies, so saving workflow 1 warned
+  about workflow 2 only, and nothing in workflow 3 said a workflow two links down had changed.
+  The walk follows a link **as a run resolves it**: a pinned link is read at its version, so what
+  is found below is what that version links (workflow 3 pinning an old workflow 2 that still links
+  workflow 1 is a user of workflow 1, though workflow 2's newest version is not). It answers
+  `uses` (the tree down; each node's `version`, `head_version`, `behind`, `missing`, `cycle`, and
+  `runs` from the compatibility verdict), `used_by` (the same turned over, for the map), `users`
+  (everyone a change reaches: `direct`, `via`, `follows`, `versions`) and `changes`. The pages do
+  not walk links themselves: they hold only the newest bodies. `dependents` stays one hop, for
+  the delete check.
+  - **Stepping in:** a link inside the workflow the drawer shows opens in the same drawer, with
+    the way back along the top (workflow 3 › workflow 2 › workflow 1), and the drawer's Links tab
+    draws the chain around the workflow shown (`LinkMap.tsx`: what uses it above, what it uses
+    below, each opening that workflow). The Designer's header has a links button for the canvas's
+    own chain (shown once it links something or is linked); the Library opens the same drawer from
+    a card's "used by" tag, its "Links to" line, and a preview button. The drawer reads nested
+    bodies and maps itself (`loadWorkflow`, `loadLinks`); Detach and Update stay on the canvas's
+    own step, since a link further down belongs to the workflow above it.
+  - **A change to something a workflow uses is said, never applied** (`changes`, `LinkNotice`):
+    `behind` (a pinned link has a newer saved version; the pin keeps what runs), `followed` (a
+    link following the newest took a change saved after its user was) and `missing`. Said in the
+    Designer as a line under the header, live (the hook reads again on the page socket's
+    `workflows` hint) and closable per change (`ivoryos_link_notices_seen`, keyed by
+    `linkChangeKey`, so the next version says so again); on the Library card as a tag; and in the
+    run preview, where a link behind the newest reads "v1 · v2 saved" (`head_version` on
+    `resolved_links`). The save warning lists every user with its path, split by what the save
+    does to it: runs it next, or keeps its version and is told.
+  - Not done: Cloud (its sequence editor's save warning is still one hop from mirrored heads, and
+    its drawer has no Links tab); the tour's mock edge; agent tools for the chain.
+
 - **Links are pinned by default.** `ref.mode` is `"pinned"` (resolves to exactly `ref.version`
   forever) or `"latest"` (resolves to head, rendered distinctly). A pinned ref to a version that no
   longer exists is a hard rejection at enqueue, never a silent fall back to head — the whole point of
@@ -577,8 +612,9 @@ touching any of this:
   refused while anything links to it, unless forced.
 
 - **Editing notifies at save time, not run time.** Before writing, the Designer calls
-  `/api/workflows/{name}/dependents` and, if anything links to this workflow, offers
-  *Save anyway* / *save under a different name*. Run time is too late: the user is already committed
+  `/api/workflows/{name}/dependents` and, if anything uses this workflow, directly or through
+  others (`users`, above), offers *Save anyway* / *save under a different name*. Run time is too
+  late: the user is already committed
   and will click through. Copies never appear in `dependents` — an inlined copy holds no reference.
 
 - **Inner `batch_action` flags survive expansion**, so a copy and a link of the same protocol

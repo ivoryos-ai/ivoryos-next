@@ -24,6 +24,7 @@ import { DictInput } from './DictInput';
 import { BoolSelect } from './BoolSelect';
 import { compactValue, dictProblems, readDictValue } from './dictArgs';
 import { WorkflowPeek, type WorkflowPeekTarget } from './WorkflowPeek';
+import type { LinkMapData } from './workflowLinks';
 import { WorkflowDiff } from './WorkflowDiff';
 import { SuggestInput } from './SuggestInput';
 import { AutoFillToggle, FoldAllToggle, LOGIC_TOOLS, ToolChip, ToolboxGroupHeader, ToolboxGroupTitle, ToolboxInstrumentHeader, logicStepLook } from './Toolbox';
@@ -176,6 +177,11 @@ interface WorkflowEditorProps {
    */
   onEditWorkflow?: (name: string, version?: number) => void;
   /**
+   * Reads the chain of linked workflows around one (workflowLinks.ts): the Links tab of the
+   * drawer a link opens. Without it the drawer shows steps only.
+   */
+  loadLinks?: (target: WorkflowPeekTarget) => Promise<LinkMapData>;
+  /**
    * The workflow currently open. Used to keep it out of its own toolbox — a workflow cannot
    * reuse itself, and the server refuses such a save outright, so offering it is a dead end.
    * Tracked as a prop rather than captured when the toolbox is built, because the Designer can
@@ -198,6 +204,7 @@ export default function WorkflowEditor({
   workflowVersions,
   fetchWorkflowVersion,
   onEditWorkflow,
+  loadLinks,
   currentWorkflowName
 }: WorkflowEditorProps) {
   const [expandedToolbox, setExpandedToolbox] = useState<Record<string, boolean>>({});
@@ -811,6 +818,18 @@ const HOLD_TO_SWITCH_MS = 500;
   };
 
   const closePeek = () => { setPeek(null); setPeekBody(null); setPeekError(null); };
+
+  /**
+   * One saved workflow, for the drawer to step into: the newest from the toolbox, which already
+   * holds it, and any other version from the server. Never the newest in place of a pinned one.
+   */
+  const loadSavedWorkflow = async (name: string, version?: number) => {
+    const head = instruments[LIBRARY_INSTRUMENT]?.[name]?.body;
+    if (head && (version === undefined || version === head.version)) return head;
+    if (version === undefined) throw new Error('it is not available from this server right now');
+    if (!fetchWorkflowVersion) throw new Error(`v${version} cannot be loaded here`);
+    return fetchWorkflowVersion(name, version);
+  };
 
   /**
    * Output names already in use across all three phases, so incoming copies can be given
@@ -3020,6 +3039,12 @@ const HOLD_TO_SWITCH_MS = 500;
         isLoading={peekLoading}
         error={peekError}
         latestVersion={peek ? workflowVersions?.[peek.target.name] : undefined}
+        // Stepping into a link inside the linked workflow, and back (issue 112).
+        origin={currentWorkflowName || 'This workflow'}
+        loadWorkflow={loadSavedWorkflow}
+        loadLinks={loadLinks}
+        revision={JSON.stringify(workflowVersions || {})}
+        onEditOther={onEditWorkflow ? (name, version) => { closePeek(); onEditWorkflow(name, version); } : undefined}
         onClose={closePeek}
         onDetach={peek ? () => {
           const list = getSequenceList(peek.listId);

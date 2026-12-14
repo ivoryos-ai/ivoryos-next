@@ -3,11 +3,12 @@ import { API_BASE, withBase } from '@/config';
 import { unmodifiedSavedWorkflowName } from '@/savedWorkflow';
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Play, Trash2, Settings2, Save, X, Zap, AlertTriangle, Menu, FilePlus2 } from 'lucide-react';
+import { Play, Trash2, Settings2, Save, X, Zap, AlertTriangle, Menu, FilePlus2, Link2 } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
 import { useAssistantPage, type SavedBody } from '@/assistant';
 import { useQueueBusy } from '@/queueBusy';
 import { useWorkflowCatalog, putSavedWorkflow, libraryToolbox, catalogVersions } from '@/workflowCatalog';
+import { useCanvasLinks, linksLoader, fetchSavedWorkflow } from '@/workflowLinks';
 import {
   WorkflowEditor,
   SequenceBlock,
@@ -26,7 +27,7 @@ import {
   notify,
   promptDialog, useDocumentTheme, FLOW_CONTROL_PALETTE, runtimeVarNames, mainOnlyLink,
   blankChoiceOf, isTextType } from '@ivoryos/shared-ui';
-import { isNumericType, containerProblem } from '@ivoryos/shared-ui';
+import { isNumericType, containerProblem, WorkflowPeek, LinkNotice, countLinked, describeUsers, type LinkUser } from '@ivoryos/shared-ui';
 
 export default function DesignerPage() {
   // The deck as /api/status describes it (or the copy cached for when the edge is offline).
@@ -90,6 +91,17 @@ export default function DesignerPage() {
   });
   const [isOffline, setIsOffline] = useState(false);
   const [isMapOpen, setIsMapOpen] = useState(false);
+
+  // The chain of linked workflows around this canvas (issues 111, 112): what it uses all the way
+  // down, what uses it, and which of the workflows it uses have changed. Kept current as the
+  // canvas's links change and as any saved workflow does.
+  const savedNames = useMemo(() => new Set(catalog?.keys() ?? []), [catalog]);
+  const linksRevision = useMemo(() => JSON.stringify(workflowVersions), [workflowVersions]);
+  const { map: linkMap, changes: linkChanges, dismiss: dismissLinkChanges, load: loadCanvasLinks } =
+    useCanvasLinks(currentWorkflowName, [prepSequence, sequence, cleanupSequence], linksRevision, savedNames);
+  const loadLinks = useMemo(() => linksLoader(loadCanvasLinks), [loadCanvasLinks]);
+  const [isLinksOpen, setIsLinksOpen] = useState(false);
+  const linkedTotal = linkMap ? countLinked(linkMap.uses) + linkMap.users.length : 0;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -353,22 +365,32 @@ export default function DesignerPage() {
     // Copies are deliberately absent from this list: an inlined copy holds no reference, so it
     // cannot be affected.
     try {
-      const depRes = await fetch(`${API_BASE}/api/workflows/${name}/dependents`);
+      const depRes = await fetch(`${API_BASE}/api/workflows/${encodeURIComponent(name)}/dependents`);
       if (depRes.ok) {
-        const dependents: string[] = (await depRes.json()).dependents || [];
-        if (dependents.length > 0) {
+        const found = await depRes.json();
+        // Everyone the save reaches, through other workflows too (issue 111): workflow 3 uses
+        // workflow 2, which uses this one. An edge from before that walk lists direct users only.
+        const users: LinkUser[] = found.users
+          || (found.dependents || []).map((d: string) => ({ name: d, direct: true, via: [], follows: true, versions: [] }));
+        if (users.length > 0) {
+          // What the save does to each is not the same, so say which: a link that follows the
+          // newest version runs this save next; a pinned one keeps its version until updated,
+          // and is told there is a newer one.
+          const { follows, pinned } = describeUsers(users);
+          const list = (lines: string[]) => lines.map(l => `  • ${l}`).join('\n');
           // Three real options rather than a yes/no, because "save it somewhere else instead" is
           // the one most people actually want once they learn what else this would change.
           const choice = await chooseDialog({
-            title: `${dependents.length} other workflow${dependents.length === 1 ? '' : 's'} use${dependents.length === 1 ? 's' : ''} "${name}"`,
-            message:
-              `Saving will change ${dependents.length === 1 ? 'it' : 'them'} too:\n\n`
-              + dependents.map(d => `  • ${d}`).join('\n'),
-            tone: 'danger',
+            title: `${users.length} other workflow${users.length === 1 ? '' : 's'} use${users.length === 1 ? 's' : ''} "${name}"`,
+            message: [
+              follows.length ? `Will run this version next:\n${list(follows)}` : '',
+              pinned.length ? `Keep their version, and are told a newer one is saved:\n${list(pinned)}` : '',
+            ].filter(Boolean).join('\n\n'),
+            tone: follows.length ? 'danger' : 'default',
             actions: [
               { id: 'cancel', label: 'Cancel', kind: 'cancel' },
               { id: 'fork', label: 'Save as new workflow' },
-              { id: 'overwrite', label: 'Save anyway', kind: 'danger' },
+              { id: 'overwrite', label: 'Save anyway', kind: follows.length ? 'danger' : 'primary' },
             ],
           });
           if (choice === null || choice === 'cancel') return false;
@@ -756,7 +778,7 @@ export default function DesignerPage() {
             setSequence={setSequence}
             cleanupSequence={cleanupSequence}
             setCleanupSequence={setCleanupSequence}
-            header={
+            header={<>
               <header className="@container h-16 shrink-0 border-b border-gray-200 dark:border-white/10 flex items-center justify-between px-6 bg-white/80 dark:bg-black/20 backdrop-blur-md shadow-sm dark:shadow-none z-50 relative">
                 <div className="flex flex-col justify-center flex-1 min-w-0 mr-4 space-y-1">
                   <div className="flex items-center space-x-3 min-w-0">
@@ -807,6 +829,21 @@ export default function DesignerPage() {
                   >
                     <Save className="w-4 h-4" />
                   </button>
+
+                  {/* The chain this workflow is part of: shown once it links something or is linked. */}
+                  {linkedTotal > 0 && (
+                    <button
+                      onClick={() => setIsLinksOpen(true)}
+                      title="Linked workflows: what this uses, and what uses it"
+                      className="relative flex items-center space-x-1 px-3 py-1.5 rounded text-sm font-medium transition-all bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 dark:bg-white/5 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/10"
+                    >
+                      <Link2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span className="text-xs tabular-nums">{linkedTotal}</span>
+                      {!!linkMap?.changes.length && (
+                        <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 border-2 border-white dark:border-[#111]" />
+                      )}
+                    </button>
+                  )}
 
                   <input
                     type="file"
@@ -875,7 +912,11 @@ export default function DesignerPage() {
                   })()}
                 </div>
               </header>
-            }
+              {/* A workflow this one uses has changed. Said here, changed nowhere: a pinned link
+                  keeps its version until it is updated. */}
+              <LinkNotice changes={linkChanges} onView={() => setIsLinksOpen(true)} onDismiss={dismissLinkChanges} />
+            </>}
+            loadLinks={loadLinks}
             workflowVersions={workflowVersions}
             onEditWorkflow={openWorkflowInDesigner}
             currentWorkflowName={currentWorkflowName}
@@ -885,6 +926,15 @@ export default function DesignerPage() {
               if (!res.ok) throw new Error(data.error || `v${version} not found`);
               return data;
             }}
+          />
+          {/* The chain around this canvas. Every workflow on it opens here, steps and all. */}
+          <WorkflowPeek
+            target={isLinksOpen ? { name: currentWorkflowName || 'This workflow', canvas: true } : null}
+            loadWorkflow={fetchSavedWorkflow}
+            loadLinks={loadLinks}
+            revision={linksRevision}
+            onEditOther={(name, version) => { setIsLinksOpen(false); void openWorkflowInDesigner(name, version); }}
+            onClose={() => setIsLinksOpen(false)}
           />
           <WorkflowMap
             confirmLabel={hasPendingRuns ? 'Add to queue' : 'Run'}

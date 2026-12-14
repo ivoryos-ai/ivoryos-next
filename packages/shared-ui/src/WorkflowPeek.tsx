@@ -1,21 +1,29 @@
 "use client";
 
 /**
- * Right-hand drawer showing the steps behind a *linked* block.
+ * Right-hand drawer for reading a linked workflow, and for moving along a chain of them.
  *
  * A link is one card standing in for a whole protocol, and its steps are otherwise invisible until
  * the run is already underway. Unlike a copy — which can simply be expanded in place, because its
  * steps genuinely belong to this workflow — a link's steps belong to a different workflow and are
  * read-only here. A drawer rather than a modal so the canvas stays visible beside it: the point is
  * usually to compare the linked steps against what surrounds them.
+ *
+ * A link inside the workflow shown opens in the same drawer, the way stepping into a function
+ * does, with the way back along the top (workflow 3 › workflow 2 › workflow 1). It used to be one
+ * plain row that could not be opened, so seeing what workflow 3 really runs meant opening each
+ * workflow in turn (issue 112). The Links tab draws the whole chain around the workflow shown,
+ * what uses it above and what it uses below, and every workflow on it opens here too.
  */
 
-import React, { useEffect } from 'react';
-import { AlertTriangle, Layers, Link2, PencilLine, Scissors, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowLeft, ChevronRight, Layers, Link2, PencilLine, Scissors, X } from 'lucide-react';
 
-import { flattenSavedBody, type SavedWorkflowBody } from './workflowBody';
+import { LIBRARY_INSTRUMENT, flattenSavedBody, type SavedWorkflowBody } from './workflowBody';
 import { valueText } from './paramTypes';
 import { besideDock, drawerBesideDock } from './dockSpace';
+import { LinkMap, type LinkMapPick } from './LinkMap';
+import { countLinked, linkChangeText, viaText, type LinkMapData, type LinkNode } from './workflowLinks';
 
 export type WorkflowPeekTarget = {
   name: string;
@@ -23,11 +31,22 @@ export type WorkflowPeekTarget = {
   mode?: 'pinned' | 'latest';
   /** Values the caller filled in for the workflow's `#vars`, so the preview shows real numbers. */
   params?: Record<string, any>;
+  /**
+   * The workflow being edited, rather than a saved one: it has no steps to show here (they are on
+   * the canvas beside the drawer), only its links.
+   */
+  canvas?: boolean;
 };
+
+type View = 'steps' | 'links';
 
 type Props = {
   target: WorkflowPeekTarget | null;
-  body: SavedWorkflowBody | null;
+  /**
+   * The target's steps, when the host has them. Leave undefined to have the drawer read them
+   * with `loadWorkflow`, as it does for every workflow opened from inside it.
+   */
+  body?: SavedWorkflowBody | null;
   isLoading?: boolean;
   error?: string | null;
   /** Head version, when newer than the pinned one. */
@@ -38,6 +57,8 @@ type Props = {
   /** Opens the linked workflow itself for editing. Host-provided: only the page knows how to
    *  deal with whatever is currently unsaved on the canvas. */
   onEdit?: () => void;
+  /** The same, for a workflow reached by moving along the chain. */
+  onEditOther?: (name: string, version?: number) => void;
   /** Where Edit goes, for the button's text. Cloud edits in Edge Sequence, not the Designer. */
   editLabel?: string;
   /** Replaces the default read-only note, which talks about detaching (a Designer action). */
@@ -48,6 +69,16 @@ type Props = {
    * Cloud leaves this off: a workflow node there is the run, and runs all three.
    */
   mainOnly?: boolean;
+  /** Reads one saved workflow, at a version or the newest. Without it a link inside is a plain row. */
+  loadWorkflow?: (name: string, version?: number) => Promise<SavedWorkflowBody>;
+  /** Reads the chain around a workflow (workflowLinks.ts). Without it there is no Links tab. */
+  loadLinks?: (target: WorkflowPeekTarget) => Promise<LinkMapData>;
+  /** Where the drawer was opened from, as the first step of the way back: the workflow on the canvas. */
+  origin?: string;
+  /** Which tab to open on. */
+  view?: View;
+  /** Changes when the saved workflows do, so what was read is read again. */
+  revision?: string | number;
 };
 
 const PHASES: { key: 'prep' | 'script' | 'cleanup'; label: string }[] = [
@@ -80,9 +111,80 @@ function resolved(value: any, params: Record<string, any>): any {
   return value;
 }
 
+const keyOf = (t: WorkflowPeekTarget) =>
+  `${t.canvas ? 'canvas:' : ''}${t.name}@${t.mode === 'latest' || !t.version ? 'latest' : t.version}`;
+
+/** The version to ask for: none for a link that follows the newest. */
+const versionOf = (t: WorkflowPeekTarget) => (t.mode === 'latest' ? undefined : t.version);
+
+const crumbFromNode = (node: LinkNode): WorkflowPeekTarget => ({
+  name: node.name,
+  version: node.version ?? undefined,
+  mode: node.mode,
+});
+
+type Loaded<T> = { key: string; value?: T; error?: string };
+
 export function WorkflowPeek({
-  target, body, isLoading, error, latestVersion, onClose, onDetach, onUpdate, onEdit, editLabel, note, mainOnly,
+  target, body, isLoading, error, latestVersion, onClose, onDetach, onUpdate, onEdit, onEditOther,
+  editLabel, note, mainOnly, loadWorkflow, loadLinks, origin, view: openOn, revision,
 }: Props) {
+  // The way here: the target first, then each workflow stepped into. `past` is the ways left
+  // behind by a jump to a workflow that is not below the one shown (one that uses it).
+  const [trail, setTrail] = useState<WorkflowPeekTarget[]>([]);
+  const [past, setPast] = useState<WorkflowPeekTarget[][]>([]);
+  const [view, setView] = useState<View>('steps');
+  const [bodies, setBodies] = useState<Loaded<SavedWorkflowBody>>({ key: '' });
+  const [links, setLinks] = useState<Loaded<LinkMapData>>({ key: '' });
+
+  const targetKey = target ? keyOf(target) : '';
+  useEffect(() => {
+    setTrail(target ? [target] : []);
+    setPast([]);
+    setView(target?.canvas || openOn === 'links' ? 'links' : 'steps');
+    // Opened again on the same link is the same place; a new target starts over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetKey, openOn]);
+
+  // The latest of each loader, so a host passing a new function each render reads nothing twice.
+  const loaders = useRef({ loadWorkflow, loadLinks });
+  loaders.current = { loadWorkflow, loadLinks };
+
+  const current = trail[trail.length - 1] ?? target;
+  const currentKey = current ? keyOf(current) : '';
+  // The target's own steps come from the host when it has them (the Designer already holds the
+  // version a block is pinned to; Cloud holds what the device published).
+  const atTarget = !!target && trail.length <= 1 && currentKey === targetKey;
+  const hostHasBody = atTarget && body !== undefined;
+  const isCanvas = !!current?.canvas;
+
+  useEffect(() => {
+    if (!current || isCanvas || hostHasBody) return;
+    const load = loaders.current.loadWorkflow;
+    const key = `${currentKey}#${revision ?? ''}`;
+    if (!load) { setBodies({ key, error: `'${current.name}' cannot be read from here.` }); return; }
+    let live = true;
+    setBodies(prev => (prev.key === key ? prev : { key }));
+    load(current.name, versionOf(current))
+      .then(value => { if (live) setBodies({ key, value }); })
+      .catch(e => { if (live) setBodies({ key, error: `Could not read '${current.name}' (${e?.message || e}).` }); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentKey, hostHasBody, isCanvas, revision]);
+
+  const canMap = !!loadLinks;
+  useEffect(() => {
+    if (!current || !canMap) return;
+    const key = `${currentKey}#${revision ?? ''}`;
+    let live = true;
+    setLinks(prev => (prev.key === key ? prev : { key }));
+    loaders.current.loadLinks!(current)
+      .then(value => { if (live) setLinks({ key, value }); })
+      .catch(e => { if (live) setLinks({ key, error: String(e?.message || e) }); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentKey, canMap, revision]);
+
   useEffect(() => {
     if (!target) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -90,12 +192,57 @@ export function WorkflowPeek({
     return () => window.removeEventListener('keydown', onKey);
   }, [target, onClose]);
 
-  if (!target) return null;
+  const stepInto = useCallback((steps: WorkflowPeekTarget[], to: View = 'steps') => {
+    setTrail(prev => [...prev, ...steps]);
+    setView(to);
+  }, []);
 
-  const params = target.params || {};
-  const total = stepCount(body);
-  const tracksLatest = target.mode === 'latest';
-  const isStale = !!(latestVersion && target.version && latestVersion > target.version && !tracksLatest);
+  const loadKey = `${currentKey}#${revision ?? ''}`;
+  const shownBody: SavedWorkflowBody | null = hostHasBody
+    ? (body ?? null)
+    : (bodies.key === loadKey ? bodies.value ?? null : null);
+  const shownError = hostHasBody ? error : (bodies.key === loadKey ? bodies.error : null);
+  const shownLoading = hostHasBody ? !!isLoading : (!isCanvas && bodies.key === loadKey && !bodies.value && !bodies.error);
+  const map = links.key === loadKey ? links.value : undefined;
+
+  // What the chain says about each workflow this one links, to mark the rows that open them.
+  const linked = useMemo(() => {
+    const byKey = new Map<string, LinkNode>();
+    (map?.uses || []).forEach(n => byKey.set(`${n.name}@${n.mode === 'latest' ? 'latest' : n.version}`, n));
+    return byKey;
+  }, [map]);
+
+  if (!target || !current) return null;
+
+  const params = current.params || {};
+  const total = stepCount(shownBody);
+  const tracksLatest = current.mode === 'latest';
+  const head = atTarget && latestVersion ? latestVersion : map?.head_version ?? undefined;
+  const isStale = !isCanvas && !!(head && current.version && head > current.version && !tracksLatest);
+  // Inside another workflow a link is a step: its main steps only, whatever the host said of the target.
+  const stepOnly = atTarget ? !!mainOnly : trail.length > 1;
+  const parent = trail.length > 1 ? trail[trail.length - 2] : null;
+  const linkedCount = map ? countLinked(map.uses) + map.users.length : 0;
+  const showTabs = canMap && !isCanvas;
+  // Shown as a link of something (a step on the canvas, a node on Cloud, a step of the workflow
+  // above), or as a saved workflow opened on its own (from the Library, or one that uses another).
+  const asLink = trail.length > 1 || (atTarget && (!!origin || hostHasBody));
+
+  const pick = (p: LinkMapPick) => {
+    if (p.direction === 'down') { stepInto(p.path.map(crumbFromNode)); return; }
+    // A workflow that uses this one is not below it: start a new way from there, keeping this
+    // one to come back to.
+    setPast(prev => [...prev, trail]);
+    setTrail([{ name: p.node.name, version: p.node.version ?? undefined, mode: 'pinned' }]);
+    setView('links');
+  };
+
+  const back = () => {
+    if (trail.length > 1) { setTrail(trail.slice(0, -1)); return; }
+    const before = past[past.length - 1];
+    if (before) { setPast(past.slice(0, -1)); setTrail(before); }
+  };
+  const canGoBack = trail.length > 1 || past.length > 0;
 
   return (
     <>
@@ -103,132 +250,291 @@ export function WorkflowPeek({
           read the linked steps against the steps around them. */}
       <div className="fixed inset-0 z-[110] bg-black/20" style={besideDock} onClick={onClose} />
 
-      <aside style={drawerBesideDock('24rem')} className="fixed inset-y-0 right-0 z-[120] w-full flex flex-col bg-white dark:bg-[#111] border-l border-gray-200 dark:border-white/10 shadow-2xl">
+      <aside style={drawerBesideDock('28rem')} className="fixed inset-y-0 right-0 z-[120] w-full flex flex-col bg-white dark:bg-[#111] border-l border-gray-200 dark:border-white/10 shadow-2xl">
         <header className="shrink-0 px-4 py-3.5 border-b border-gray-200 dark:border-white/10">
+          {/* The way here. Each step back is a click; the first is where the drawer was opened from. */}
+          {(origin || trail.length > 1 || canGoBack) && (
+            <nav aria-label="Chain" className="flex items-center gap-1 flex-wrap mb-2 text-[11px] text-gray-500 dark:text-gray-400">
+              {canGoBack && (
+                <button type="button" onClick={back} title="Back" aria-label="Back"
+                  className="p-1 -ml-1 rounded hover:bg-gray-100 dark:hover:bg-white/10 hover:text-gray-800 dark:hover:text-gray-100">
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {origin && past.length === 0 && (
+                <>
+                  <button type="button" onClick={onClose} title="Back to the canvas"
+                    className="max-w-[10rem] truncate hover:text-gray-800 dark:hover:text-gray-100 hover:underline">
+                    {origin}
+                  </button>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                </>
+              )}
+              {trail.map((crumb, i) => {
+                const last = i === trail.length - 1;
+                return (
+                  <React.Fragment key={`${i}:${keyOf(crumb)}`}>
+                    {last ? (
+                      <span className="max-w-[10rem] truncate font-semibold text-gray-800 dark:text-gray-100">{crumb.name}</span>
+                    ) : (
+                      <button type="button" onClick={() => setTrail(trail.slice(0, i + 1))}
+                        className="max-w-[10rem] truncate hover:text-gray-800 dark:hover:text-gray-100 hover:underline">
+                        {crumb.name}
+                      </button>
+                    )}
+                    {!last && <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />}
+                  </React.Fragment>
+                );
+              })}
+            </nav>
+          )}
+
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
                 <Link2 className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-[10px] font-bold uppercase tracking-wider">Linked workflow</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider">
+                  {isCanvas ? 'Linked workflows' : asLink ? 'Linked workflow' : 'Saved workflow'}
+                </span>
               </div>
               {/* Verbatim — a user-chosen workflow name, not an introspected identifier. */}
               <h2 className="text-base font-bold text-gray-900 dark:text-white mt-0.5 break-words">
-                {target.name}
+                {current.name}
               </h2>
-              <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
-                {tracksLatest
-                  ? 'Tracks the latest saved version'
-                  : target.version ? `Pinned to v${target.version}` : 'Resolves to the latest version'}
-                {total ? ` · ${total} step${total === 1 ? '' : 's'}` : ''}
-              </p>
+              {!isCanvas && (
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                  {tracksLatest
+                    ? 'Tracks the latest saved version'
+                    : current.version
+                      ? (asLink ? `Pinned to v${current.version}` : `v${current.version}`)
+                      : 'Resolves to the latest version'}
+                  {total ? ` · ${total} step${total === 1 ? '' : 's'}` : ''}
+                </p>
+              )}
             </div>
             <button
               onClick={onClose}
+              aria-label="Close"
               className="p-1.5 -mr-1 shrink-0 rounded-md text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <p className="mt-2.5 text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-white/[0.03] border border-gray-200 dark:border-white/10 rounded-lg px-2 py-1.5">
-            {note ?? (
-              <>
-                These steps belong to <strong className="font-semibold">{target.name}</strong> and are read-only
-                here. Editing that workflow changes this one too — detach to get an editable copy.
-              </>
-            )}
-          </p>
+          {atTarget && !isCanvas && asLink && view === 'steps' && (
+            <p className="mt-2.5 text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-white/[0.03] border border-gray-200 dark:border-white/10 rounded-lg px-2 py-1.5">
+              {note ?? (
+                <>
+                  These steps belong to <strong className="font-semibold">{current.name}</strong> and are read-only
+                  here. Editing that workflow changes this one too — detach to get an editable copy.
+                </>
+              )}
+            </p>
+          )}
 
-          {isStale && (
+          {isStale && atTarget && onUpdate && (
             <button
               onClick={onUpdate}
               className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border text-[11px] font-bold bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100 dark:bg-amber-500/20 dark:border-amber-700/40 dark:text-amber-300"
             >
               <AlertTriangle className="w-3 h-3" />
-              v{latestVersion} is available — update this step
+              v{head} is available — update this step
             </button>
+          )}
+          {/* Further down the chain the link belongs to the workflow above, so it is updated there. */}
+          {isStale && !(atTarget && onUpdate) && (
+            <p className="mt-2 flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[11px] font-semibold bg-amber-50 border-amber-300 text-amber-700 dark:bg-amber-500/20 dark:border-amber-700/40 dark:text-amber-300">
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              <span>v{head} is saved{parent ? <>. The link is in <strong>{parent.name}</strong></> : ''}</span>
+            </p>
+          )}
+
+          {showTabs && (
+            <div className="mt-3 -mb-3.5 flex gap-4 text-xs font-semibold">
+              {(['steps', 'links'] as View[]).map(tab => (
+                <button key={tab} type="button" onClick={() => setView(tab)}
+                  className={`pb-2 border-b-2 transition-colors ${view === tab
+                    ? 'border-accent text-accent-fg'
+                    : 'border-transparent text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>
+                  {tab === 'steps' ? 'Steps' : 'Links'}
+                  {tab === 'links' && linkedCount > 0 && (
+                    <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-gray-100 dark:bg-white/10 text-[10px] text-gray-500 dark:text-gray-400">{linkedCount}</span>
+                  )}
+                  {tab === 'links' && !!map?.changes.length && (
+                    <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-amber-500 align-middle" title="A workflow this uses has changed" />
+                  )}
+                </button>
+              ))}
+            </div>
           )}
         </header>
 
         <div className="flex-1 overflow-y-auto px-4 py-3">
-          {isLoading && <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>}
-
-          {error && !isLoading && (
-            <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-500/30">
-              <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-              <p className="text-xs text-red-600 dark:text-red-300 break-words">{error}</p>
-            </div>
-          )}
-
-          {!isLoading && !error && total === 0 && (
-            <p className="text-sm text-gray-400 py-8 text-center">This workflow has no steps.</p>
-          )}
-
-          {!isLoading && !error && PHASES.map(({ key, label }) => {
-            const blocks = phaseBlocks(body, key);
-            if (!blocks.length) return null;
-            const notRun = !!mainOnly && key !== 'script';
-            return (
-              <section key={key} className={`mb-4 last:mb-0 ${notRun ? 'opacity-50' : ''}`}
-                title={notRun ? `Not run here: used as a step, a workflow runs its main steps only. Its ${label.toLowerCase()} runs when it is run on its own or as a stage.` : undefined}>
-                <div className="flex items-center gap-2 mb-1.5">
-                  <div className="h-px bg-gray-200 dark:bg-white/10 flex-1" />
-                  <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">
-                    {label} · {blocks.length}{notRun ? ' · not run as a step' : ''}
-                  </span>
-                  <div className="h-px bg-gray-200 dark:bg-white/10 flex-1" />
+          {view === 'links' || isCanvas ? (
+            <>
+              {!map && !links.error && <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>}
+              {links.key === loadKey && links.error && (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-500/30">
+                  <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                  <p className="text-xs text-red-600 dark:text-red-300 break-words">{links.error}</p>
                 </div>
-                <div className="space-y-1">
-                  {blocks.map((block: any, i: number) => {
-                    const args = Object.entries(block.args || block.params || {});
-                    const isBatch = !!(block.batch_action ?? block.isBatchAction);
-                    const instrument = block.instrument || block.module || '';
-                    const method = block.action || block.method || '';
-                    return (
-                      <div key={i} className="px-2.5 py-1.5 rounded-lg bg-gray-50 dark:bg-white/[0.03] border border-gray-100 dark:border-white/5">
-                        <div className="flex items-start gap-2">
+              )}
+              {map && (
+                <>
+                  {map.changes.length > 0 && (
+                    <ul className="mb-3 space-y-1">
+                      {map.changes.map((change, i) => (
+                        <li key={i} className={`flex items-start gap-1.5 px-2 py-1.5 rounded-lg border text-[11px] ${change.kind === 'missing'
+                          ? 'bg-red-50 border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800/40 dark:text-red-300'
+                          : 'bg-amber-50 border-amber-300 text-amber-700 dark:bg-amber-500/20 dark:border-amber-700/40 dark:text-amber-300'}`}>
+                          <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
+                          <span className="min-w-0 break-words">
+                            <strong className="font-semibold">{change.name}</strong> {linkChangeText(change)}
+                            {change.via.length > 0 && <span className="opacity-70"> · {viaText(change.via)}</span>}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <LinkMap data={map} selfLabel={current.name} onPick={pick} />
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              {shownLoading && <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>}
+
+              {shownError && !shownLoading && (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-500/30">
+                  <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                  <p className="text-xs text-red-600 dark:text-red-300 break-words">{shownError}</p>
+                </div>
+              )}
+
+              {!shownLoading && !shownError && total === 0 && (
+                <p className="text-sm text-gray-400 py-8 text-center">This workflow has no steps.</p>
+              )}
+
+              {!shownLoading && !shownError && PHASES.map(({ key, label }) => {
+                const blocks = phaseBlocks(shownBody, key);
+                if (!blocks.length) return null;
+                const notRun = stepOnly && key !== 'script';
+                return (
+                  <section key={key} className={`mb-4 last:mb-0 ${notRun ? 'opacity-50' : ''}`}
+                    title={notRun ? `Not run here: used as a step, a workflow runs its main steps only. Its ${label.toLowerCase()} runs when it is run on its own or as a stage.` : undefined}>
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <div className="h-px bg-gray-200 dark:bg-white/10 flex-1" />
+                      <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">
+                        {label} · {blocks.length}{notRun ? ' · not run as a step' : ''}
+                      </span>
+                      <div className="h-px bg-gray-200 dark:bg-white/10 flex-1" />
+                    </div>
+                    <div className="space-y-1">
+                      {blocks.map((block: any, i: number) => {
+                        const args = Object.entries(block.args || block.params || {});
+                        const isBatch = !!(block.batch_action ?? block.isBatchAction);
+                        const instrument = block.instrument || block.module || '';
+                        const method = block.action || block.method || '';
+                        const argLine = args.length > 0 && (
+                          <p className="text-[11px] text-gray-500 dark:text-gray-400 font-mono mt-0.5 break-words text-left">
+                            {args.map(([k, v]) => {
+                              const value = resolved(v, params);
+                              const substituted = value !== v;
+                              return (
+                                <span key={k} className={substituted ? 'text-gray-900 dark:text-white' : ''}>
+                                  {k}={typeof value === 'object' ? JSON.stringify(value) : valueText(value)}{' '}
+                                </span>
+                              );
+                            })}
+                          </p>
+                        );
+                        const number = (
                           <span className="text-[10px] font-mono text-gray-400 dark:text-gray-600 w-4 shrink-0 text-right pt-0.5">
                             {i + 1}
                           </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 dark:bg-white/10 dark:text-gray-300 capitalize">
-                                {String(instrument).replace(/_/g, ' ')}
-                              </span>
-                              <span className="text-xs font-medium text-gray-800 dark:text-gray-100 capitalize">
-                                {String(method).replace(/_/g, ' ')}
-                              </span>
-                              {key === 'script' && isBatch && (
-                                <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-500/20 dark:text-purple-300 dark:border-purple-700/40">
-                                  <Layers className="w-2.5 h-2.5" /> Batch
-                                </span>
-                              )}
-                            </div>
-                            {args.length > 0 && (
-                              <p className="text-[11px] text-gray-500 dark:text-gray-400 font-mono mt-0.5 break-words">
-                                {args.map(([k, v]) => {
-                                  const value = resolved(v, params);
-                                  const substituted = value !== v;
-                                  return (
-                                    <span key={k} className={substituted ? 'text-gray-900 dark:text-white' : ''}>
-                                      {k}={typeof value === 'object' ? JSON.stringify(value) : valueText(value)}{' '}
+                        );
+
+                        // A link inside this workflow: a step that is itself a workflow, and opens.
+                        if (instrument === LIBRARY_INSTRUMENT && method) {
+                          const ref = block.ref || {};
+                          const follows = ref.mode === 'latest' || !ref.version;
+                          const node = linked.get(`${method}@${follows ? 'latest' : ref.version}`);
+                          const into: WorkflowPeekTarget = {
+                            name: String(method),
+                            version: follows ? node?.version ?? undefined : ref.version,
+                            mode: follows ? 'latest' : 'pinned',
+                            params: resolved(block.args || block.params || {}, params),
+                          };
+                          const canOpen = !!loadWorkflow && !node?.missing && !node?.cycle;
+                          const row = (
+                            <div className="flex items-start gap-2">
+                              {number}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <Link2 className="w-3 h-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                  <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-200 break-words">{String(method)}</span>
+                                  <span className="text-[10px] font-semibold text-emerald-700/70 dark:text-emerald-400/70">
+                                    {follows ? 'latest' : `v${ref.version}`}
+                                  </span>
+                                  {node?.behind && (
+                                    <span title={`v${node.head_version} is saved. This still runs v${node.version}.`}
+                                      className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded border bg-amber-50 border-amber-300 text-amber-700 dark:bg-amber-500/20 dark:border-amber-700/40 dark:text-amber-300">
+                                      <AlertTriangle className="w-2.5 h-2.5" /> v{node.head_version} saved
                                     </span>
-                                  );
-                                })}
-                              </p>
-                            )}
+                                  )}
+                                  {node?.missing && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-red-50 border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800/40 dark:text-red-300">missing</span>
+                                  )}
+                                </div>
+                                {argLine}
+                              </div>
+                              {canOpen && <ChevronRight className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-500/70 group-hover/link:text-emerald-700 dark:group-hover/link:text-emerald-200" />}
+                            </div>
+                          );
+                          const look = 'group/link block w-full px-2.5 py-1.5 rounded-lg border bg-emerald-50/70 dark:bg-emerald-900/20 border-emerald-200/70 dark:border-emerald-800/40';
+                          return canOpen ? (
+                            <button key={i} type="button" onClick={() => stepInto([into])} title={`Open ${method}`}
+                              className={`${look} hover:bg-emerald-100/70 dark:hover:bg-emerald-900/30 transition-colors`}>
+                              {row}
+                            </button>
+                          ) : <div key={i} className={look}>{row}</div>;
+                        }
+
+                        return (
+                          <div key={i} className="px-2.5 py-1.5 rounded-lg bg-gray-50 dark:bg-white/[0.03] border border-gray-100 dark:border-white/5">
+                            <div className="flex items-start gap-2">
+                              {number}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 dark:bg-white/10 dark:text-gray-300 capitalize">
+                                    {String(instrument).replace(/_/g, ' ')}
+                                  </span>
+                                  <span className="text-xs font-medium text-gray-800 dark:text-gray-100 capitalize">
+                                    {String(method).replace(/_/g, ' ')}
+                                  </span>
+                                  {key === 'script' && isBatch && (
+                                    <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-500/20 dark:text-purple-300 dark:border-purple-700/40">
+                                      <Layers className="w-2.5 h-2.5" /> Batch
+                                    </span>
+                                  )}
+                                </div>
+                                {argLine}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </>
+          )}
         </div>
 
-        {(onDetach || onEdit) && (
+        {/* The step on the canvas can be detached or edited; a workflow reached along the chain can
+            only be opened, since the link to it belongs to another workflow. */}
+        {atTarget && !isCanvas && (onDetach || onEdit) && (
           <footer className="shrink-0 px-4 py-3 border-t border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/[0.02] space-y-2">
             {onEdit && (
               <>
@@ -237,11 +543,13 @@ export function WorkflowPeek({
                   className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-white border border-accent-tint text-accent-fg hover:bg-accent-soft dark:bg-white/5"
                 >
                   <PencilLine className="w-4 h-4" />
-                  Edit {target.name} in {editLabel || 'the Designer'}
+                  Edit {current.name} in {editLabel || 'the Designer'}
                 </button>
-                <p className="text-[10px] text-gray-400 dark:text-gray-500 text-center">
-                  Opens the linked workflow itself. Changes there affect every workflow linking to it.
-                </p>
+                {asLink && (
+                  <p className="text-[10px] text-gray-400 dark:text-gray-500 text-center">
+                    Opens the linked workflow itself. Changes there affect every workflow linking to it.
+                  </p>
+                )}
               </>
             )}
             {onDetach && (
@@ -254,10 +562,21 @@ export function WorkflowPeek({
                   Detach into this workflow
                 </button>
                 <p className="text-[10px] text-gray-400 dark:text-gray-500 text-center">
-                  Inlines these steps here as an editable copy, and stops tracking {target.name}.
+                  Inlines these steps here as an editable copy, and stops tracking {current.name}.
                 </p>
               </>
             )}
+          </footer>
+        )}
+        {!atTarget && !isCanvas && onEditOther && (
+          <footer className="shrink-0 px-4 py-3 border-t border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/[0.02]">
+            <button
+              onClick={() => onEditOther(current.name, versionOf(current))}
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-white border border-accent-tint text-accent-fg hover:bg-accent-soft dark:bg-white/5"
+            >
+              <PencilLine className="w-4 h-4" />
+              Edit {current.name} in {editLabel || 'the Designer'}
+            </button>
           </footer>
         )}
       </aside>
