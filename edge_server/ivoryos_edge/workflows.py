@@ -41,6 +41,7 @@ from contextlib import contextmanager
 
 from sqlalchemy import select
 
+from ivoryos_edge import expressions
 from ivoryos_edge.models import SavedWorkflow, SavedWorkflowVersion, sync_session
 
 # The synthetic instrument name a saved workflow is exposed under in the Designer toolbox. Kept in
@@ -682,6 +683,9 @@ class _Bodies:
         self._heads = dict(heads or {})
         self._versions = {}
 
+    def read(self, name, version):
+        return self.head(name) if version is None else self.at(name, version)
+
     def head(self, name):
         if name not in self._heads:
             try:
@@ -787,6 +791,8 @@ def link_changes(uses, since=None):
     - `followed`: the link follows the newest version, and that was saved after the owner was
       (`since`, seconds). The owner runs the new steps without having been edited.
     - `missing`: the workflow, or the version pinned, no longer exists.
+    - `loop`: it leads back to a workflow already on the way down, so this one will not run. First
+      of all, however deep: the others are news, this one stops the work.
     """
     out = []
     seen = set()
@@ -795,7 +801,9 @@ def link_changes(uses, since=None):
         deeper = []
         for node in nodes:
             kind = None
-            if node.get("missing"):
+            if node.get("cycle"):
+                kind = "loop"
+            elif node.get("missing"):
                 kind = "missing"
             elif node.get("behind"):
                 kind = "behind"
@@ -818,6 +826,7 @@ def link_changes(uses, since=None):
             walk(children, path)
 
     walk(uses or [], ())
+    out.sort(key=lambda change: change["kind"] != "loop")
     return out
 
 
@@ -892,11 +901,12 @@ def _users_of(name, trees, store):
     return flat, roots
 
 
-def link_overview(workflows_dir, bodies=None):
-    """For every saved workflow at once: `{name: {uses, users, changes}}`.
+def link_overview(workflows_dir, bodies=None, leaves_of=None):
+    """For every saved workflow at once: `{name: {uses, users, changes, io}}`.
 
     The Library's listing reads this, so each row can count everyone a change to it reaches and
-    say when something it uses has changed, without a request per row.
+    say when something it uses has changed, without a request per row. `io` is `workflow_io`: what
+    the Designer's toolbox gives a step that links it.
     """
     names = list_workflow_names(workflows_dir)
     store = _Bodies(workflows_dir, bodies)
@@ -912,6 +922,7 @@ def link_overview(workflows_dir, bodies=None):
             "uses": trees[name],
             "users": users,
             "changes": link_changes(trees[name], since=float(head.get("updated_at") or 0) or None),
+            "io": workflow_io(head, store.read, leaves_of, (name,)),
         }
     return out
 
@@ -930,8 +941,9 @@ def users(workflows_dir, name, bodies=None):
     return _users_of(name, trees, store)[0]
 
 
-def link_map(workflows_dir, name=None, body=None, version=None, describe=None):
-    """One workflow's place among the others: what it uses (down) and what uses it (up).
+def link_map(workflows_dir, name=None, body=None, version=None, describe=None, leaves_of=None):
+    """One workflow's place among the others: what it uses (down) and what uses it (up), and for it
+    and each workflow it uses, what it asks for and what it saves (`workflow_io`).
 
     `body` is the workflow as it is being edited, saved or not; without it the saved one is read,
     at `version` or the newest. `describe(name, body) -> dict` adds to each node (the server adds
@@ -950,7 +962,12 @@ def link_map(workflows_dir, name=None, body=None, version=None, describe=None):
 
     head_version = (_as_version(saved.get("version")) or 1) if saved is not None else None
     stack = (name,) if name else ()
-    uses = _uses(store, body, stack, describe)
+
+    def described(node_name, node_body):
+        return {**workflow_io(node_body, store.read, leaves_of, (node_name,)),
+                **((describe(node_name, node_body) if describe else None) or {})}
+
+    uses = _uses(store, body, stack, described)
 
     users_flat, used_by = [], []
     if saved is not None:
@@ -969,6 +986,7 @@ def link_map(workflows_dir, name=None, body=None, version=None, describe=None):
         "version": _as_version(body.get("version")) if body.get("version") else None,
         "head_version": head_version,
         "steps": _step_count(body),
+        **workflow_io(body, store.read, leaves_of, stack),
         "uses": uses,
         "used_by": used_by,
         "users": users_flat,
@@ -1014,7 +1032,210 @@ def missing_links(workflows_dir, body):
     ]
 
 
+# --- inputs and outputs -------------------------------------------------------------------------
+# What a workflow asks for and what it saves, its links included: what a step linking it can be
+# given, and which names later steps can read. Read off the saved steps the way a run binds them
+# (queue.py): a name read before anything saves it is an input, a link's outputs are its own steps'
+# under the names the link gives them, and a name saved twice is one output.
+
+FLOW_CONTROL = ("Flow_Control", "Flow Control")
+
+
+def _references(value):
+    """The `#name`s `value` reads, at any depth."""
+    if isinstance(value, str):
+        name = value.strip()[1:].strip() if value.strip().startswith("#") else ""
+        return [name] if name else []
+    if isinstance(value, dict):
+        return [n for k, v in value.items() if not str(k).startswith("_") for n in _references(v)]
+    if isinstance(value, list):
+        return [n for v in value for n in _references(v)]
+    return []
+
+
+def _saved_fields(block):
+    """What a step saves: `[(name, path)]`, `path` a field of its result, or None with `index` for
+    a name given by position. For a link, `path` is the linked workflow's own name for it."""
+    bindings = block.get("return_bindings") or block.get("returnBindings")
+    if isinstance(bindings, list) and bindings:
+        return [(str(b.get("var") or "").strip(), b.get("path") or "") for b in bindings if isinstance(b, dict)]
+    names = [n.strip() for n in str(block.get("return") or block.get("returnVar") or "").split(",")]
+    return [(n, i) for i, n in enumerate(n for n in names if n)]
+
+
+def link_renames(block):
+    """The outputs a link saves under another name: `{name in the workflow: name here}`."""
+    return {
+        path: name for name, path in _saved_fields(block)
+        if isinstance(path, str) and path and name and name != path
+    }
+
+
+def workflow_io(body, read, leaves_of=None, _stack=()):
+    """`{inputs, open, outputs}` of one saved body.
+
+    - `inputs`: the values a step linking it fills in, `{name, type, main}`. `main` is False for one
+      only its prep or cleanup reads, which a workflow used as a step does not run.
+    - `open`: names a workflow it links reads and nothing here supplies, `{name, via}`. They cannot
+      be given on the step; the run asks for them.
+    - `outputs`: the names its main steps save, `{path, type, numeric, via}`, in the order first
+      saved. `via` is the chain of links a name comes up through, empty for its own steps. The same
+      shape as a method's `return_paths`, which is what a linked step is given.
+
+    `read(name, version)` returns a linked workflow's body, or None; `leaves_of(instrument, method)`
+    a method's `return_paths`, for the types.
+    """
+    def phase(key):
+        return (body.get(key) or body.get("sequence") if key == "script" else body.get(key)) or []
+
+    def walk(phases):
+        inputs, opened, outputs, saved = {}, {}, {}, set()
+        for block in (b for key in phases for b in phase(key)):
+            args = block.get("args") or block.get("params") or {}
+            types = block.get("arg_types") or {}
+            for key, value in args.items():
+                if str(key).startswith("_"):
+                    continue
+                for name in _references(value):
+                    if name not in saved:
+                        inputs.setdefault(name, {
+                            # One inside a dict or an object is not of the whole argument's type.
+                            "name": name, "type": (types.get(key) if isinstance(value, str) else None) or "str"})
+            method = block_method(block)
+            if is_library_block(block) and method and method not in _stack:
+                ref = block_ref(block)
+                linked = read(method, None if ref.get("mode") == "latest" else _as_version(ref.get("version")))
+                if not linked:
+                    continue
+                inner = workflow_io(linked, read, leaves_of, tuple(_stack) + (method,))
+                for wanted in [i for i in inner["inputs"] if i["main"]] + inner["open"]:
+                    if wanted["name"] not in args and wanted["name"] not in saved:
+                        opened.setdefault(wanted["name"], {
+                            "name": wanted["name"], "via": [method] + list(wanted.get("via") or [])})
+                renames = link_renames(block)
+                found = [{**o, "path": renames.get(o["path"], o["path"]), "via": [method] + o["via"]}
+                         for o in inner["outputs"]]
+            else:
+                leaves = (leaves_of(block_instrument(block), method) if leaves_of else None) or []
+                found = []
+                for name, at in _saved_fields(block):
+                    leaf = (leaves[at] if at < len(leaves) else None) if isinstance(at, int) \
+                        else next((leaf for leaf in leaves if leaf.get("path") == at), None)
+                    if name:
+                        found.append({
+                            "path": name, "type": (leaf or {}).get("type") or "Any",
+                            # Unknown is taken for a number, as Optimize takes an imported step's.
+                            "numeric": bool(leaf.get("numeric")) if leaf else True, "via": []})
+                if block_instrument(block) in FLOW_CONTROL and method in ("User_Input", "Set_Variable"):
+                    saved.add(str(args.get("variable_name") or "").strip())
+            for output in found:
+                saved.add(output["path"])
+                outputs[output["path"]] = output
+        return inputs, opened, outputs
+
+    main_inputs, main_open, main_outputs = walk(("script",))
+    all_inputs, _, _ = walk(("prep", "script", "cleanup"))
+    return {
+        "inputs": [{**i, "main": True} for i in main_inputs.values()]
+                  + [{**i, "main": False} for n, i in all_inputs.items() if n not in main_inputs],
+        "open": [o for n, o in main_open.items() if n not in main_inputs],
+        "outputs": list(main_outputs.values()),
+    }
+
+
+def linked_outputs(block, resolve):
+    """The names a link step saves here, `resolve(name)` giving the newest body of a workflow."""
+    renames = link_renames(block)
+
+    def read(name, _version):
+        try:
+            return resolve(name)
+        except Exception:
+            return None
+
+    name = block_method(block)
+    target = read(name, None) if name else None
+    if not target:
+        return []
+    return [renames.get(o["path"], o["path"]) for o in workflow_io(target, read, _stack=(name,))["outputs"]]
+
+
 # --- expansion ----------------------------------------------------------------------------------
+
+# Marks a `#name` the caller passed in as the caller's own while this level's renames are applied.
+_CALLERS = "#\x00"
+
+
+def _mark_callers(value, marked):
+    """`value` with each of its `#name`s marked as the caller's (or the mark taken off again)."""
+    if isinstance(value, str):
+        if marked:
+            return _CALLERS + value.strip()[1:] if value.strip().startswith("#") else value
+        return "#" + value[len(_CALLERS):] if value.startswith(_CALLERS) else value
+    if isinstance(value, dict):
+        return {k: _mark_callers(v, marked) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_mark_callers(v, marked) for v in value]
+    return value
+
+
+def _rename_saved(steps, renames):
+    """Give the steps of a linked workflow the names its link saves their outputs under.
+
+    A rename is the name, not a second one beside it: `rinsed` saved as `rinsed_2` leaves an
+    earlier `rinsed` as it was, in the run and in its table, which is why someone renames it. So
+    the steps that save it are renamed, and with them every later step of the same workflow that
+    reads it (an argument, a condition, an expression, a prompt). A read before the first save is
+    an input of that name, not this output, and is left alone, as is a `#name` the caller passed in.
+    """
+    saved = set()
+
+    def reads(value, live):
+        if isinstance(value, str) and value.strip().startswith("#"):
+            name = value.strip()[1:].strip()
+            return "#" + live[name] if name in live else value
+        if isinstance(value, dict):
+            return {k: v if str(k).startswith("_") else reads(v, live) for k, v in value.items()}
+        if isinstance(value, list):
+            return [reads(v, live) for v in value]
+        return value
+
+    for step in steps:
+        params = step.get("params") or {}
+        live = {old: new for old, new in renames.items() if old in saved}
+        flow = step.get("instrument") in FLOW_CONTROL
+        if live:
+            params = reads(params, live)
+            if flow:
+                for key, value in params.items():
+                    if not isinstance(value, str) or str(key).startswith("_") or key == "variable_name" \
+                            or expressions.REFERENCE.fullmatch(value):  # a lone '#name' is done above
+                        continue
+                    text = str(params.get("type") or "auto").strip().lower() == "str"
+                    if key == "condition" or (key == "value" and step.get("method") == "Set_Variable" and not text
+                                              and "value" not in (params.get("_vars") or {})):
+                        params[key] = expressions.rename_names(value, live)
+                    else:
+                        params[key] = re.sub(r"#(\w+)", lambda m: "#" + live.get(m.group(1), m.group(1)), value)
+
+        names = [n.strip() for n in str(params.get("_return_var") or "").split(",")]
+        if any(n in renames for n in names):
+            params = {**params, "_return_var": ", ".join(renames.get(n, n) for n in names)}
+        bindings = params.get("_return_bindings")
+        if isinstance(bindings, list):
+            names += [b.get("var") for b in bindings if isinstance(b, dict)]
+            params = {**params, "_return_bindings": [
+                {**b, "var": renames.get(b.get("var"), b.get("var"))} if isinstance(b, dict) else b
+                for b in bindings]}
+        if flow and step.get("method") in ("User_Input", "Set_Variable"):
+            name = str(params.get("variable_name") or "").strip()
+            names.append(name)
+            if name in renames:
+                params = {**params, "variable_name": renames[name]}
+        saved.update(n for n in names if n)
+        step["params"] = params
+    return steps
+
 
 def fill_references(value, supplied):
     """`value` with each `#name` that `supplied` has a value for replaced by it, at any depth: a
@@ -1063,6 +1284,7 @@ def expand_workflow_blocks(
     _depth=0,
     _stack=(),
     _counter=None,
+    canvas=None,
 ):
     """Flatten `Library Workflows` blocks into the real steps they stand for.
 
@@ -1074,6 +1296,11 @@ def expand_workflow_blocks(
     Pass a list as `resolved` to collect one `{name, version, body_hash, depth}` record per link
     actually followed. `create_run` persists that onto the run, so a finished run can say exactly
     which body of each subworkflow it executed.
+
+    `canvas` names the workflow these steps are, when they are one: a link leading back to it is a
+    loop. Without it L1's own steps ran although they use L2, which uses L1, as long as L2 was
+    pinned to the L1 from before; the old L1 ran inside the new one. Not given for a step that
+    links a workflow in order to run it (Cloud), which is no loop.
     """
     # Every expansion of a link gets its own id. Two links to the *same* workflow produce two runs
     # of steps carrying the same `_parent_workflow`, and readers that group by name alone merged
@@ -1114,9 +1341,11 @@ def expand_workflow_blocks(
         if not name:
             raise WorkflowError("A linked workflow block is missing its workflow name")
 
-        if name in _stack:
+        if name in _stack or (canvas and name == canvas):
+            path = ([canvas] if canvas and name not in _stack else []) + list(_stack) + [name]
             raise WorkflowCycleError(
-                "Linked workflows form a cycle: " + " -> ".join(list(_stack) + [name])
+                "Linked workflows form a loop: " + " -> ".join(path)
+                + ". A workflow cannot use itself, directly or through another."
             )
         if _depth >= MAX_LINK_DEPTH:
             raise WorkflowDepthError(
@@ -1147,16 +1376,12 @@ def expand_workflow_blocks(
         caller_params = block.get("params") or block.get("args") or {}
 
         # What the caller saves this workflow's outputs as: its `returnBindings`, with `path` the
-        # name inside the workflow and `var` the name here (shared-ui workflowOutputs). An output
-        # left under its own name needs nothing, since the inner step binds it. A renamed one is
-        # bound under both names, so the workflow's own later steps (an If on `absorbance`)
-        # still find it by the name they were written with.
-        aliases = [
-            [b.get("path"), b.get("var").strip()]
-            for b in (block.get("returnBindings") or block.get("return_bindings") or [])
-            if isinstance(b, dict) and b.get("path") and isinstance(b.get("var"), str)
-            and b.get("var").strip() and b.get("var").strip() != b.get("path")
-        ]
+        # name inside the workflow and `var` the name here. An output left under its own name needs
+        # nothing, since the inner step binds it, over any earlier one of that name.
+        renames = link_renames(block)
+        if renames:
+            # Its own `#rinsed`, passed in as an argument, is not this workflow's `rinsed`.
+            caller_params = _mark_callers(caller_params, True)
 
         # A link normally stands for the whole saved workflow, prep through cleanup. `phases`
         # narrows that to a subset, which is what lets a caller run the setup once, the body once
@@ -1208,6 +1433,7 @@ def expand_workflow_blocks(
             _depth=_depth + 1,
             _stack=tuple(_stack) + (name,),
             _counter=_counter,
+            canvas=canvas,
         )
 
         for step in steps:
@@ -1225,9 +1451,11 @@ def expand_workflow_blocks(
             for key in ("_row", "_block"):
                 if key in caller_params:
                     params.setdefault(key, caller_params[key])
-            # Appended after any a nested link added, so a rename of a rename resolves in order.
-            if aliases:
-                params["_return_aliases"] = list(params.get("_return_aliases") or []) + aliases
+
+        if renames:
+            # After anything a nested link renamed, so a rename of a rename resolves in order.
+            for step in _rename_saved(steps, renames):
+                step["params"] = _mark_callers(step["params"], False)
 
         expanded.extend(steps)
 

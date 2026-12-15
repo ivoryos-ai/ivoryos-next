@@ -28,7 +28,7 @@ import hashlib
 import json
 
 from ivoryos_edge.agent.validate import validate_body
-from ivoryos_edge.workflows import link_targets
+from ivoryos_edge.workflows import link_targets, linked_outputs
 
 # name -> (body key, schema fingerprint, verdict)
 _cache: dict = {}
@@ -76,6 +76,7 @@ def check(name, body, schema, fingerprint, known_workflows=(), resolve_workflow=
     """
     key = _body_key(body)
     linked = {}
+    saves = {}
     if resolve_workflow is not None:
         visiting = set(_visiting) | {name}
         for target in sorted(set(link_targets(body or {}))):
@@ -88,7 +89,9 @@ def check(name, body, schema, fingerprint, known_workflows=(), resolve_workflow=
             if not target_body:
                 continue  # missing: validate_body reports "no saved workflow called ..."
             linked[target] = check(target, target_body, schema, fingerprint, known_workflows, resolve_workflow, visiting)
-    link_key = tuple((t, v.get("status"), v.get("error_count")) for t, v in sorted(linked.items()))
+            # A step here may read what it saves, so the verdict depends on that too.
+            saves[target] = tuple(linked_outputs({"method": target}, resolve_workflow))
+    link_key = tuple((t, v.get("status"), v.get("error_count"), saves[t]) for t, v in sorted(linked.items()))
 
     cached = _cache.get(name)
     if cached is not None and cached[0] == key and cached[1] == fingerprint and cached[3] == link_key and key:

@@ -24,6 +24,7 @@ from ivoryos_edge.agent.deck import (
 )
 from ivoryos_edge.introspection import parse_container_text
 from ivoryos_edge.queue import set_variable_reads
+from ivoryos_edge.workflows import linked_outputs
 
 PHASES = ("prep", "script", "cleanup")
 
@@ -453,7 +454,7 @@ def validate_body(body, schema, known_workflows=(), resolve_workflow=None, check
                     except Exception:
                         target = None
                     if target:
-                        needed = unbound_variables(target)
+                        needed = unbound_variables(target, resolve_workflow=resolve_workflow)
                         supplied = set(params) | known_vars
                         for var in needed:
                             if var not in supplied:
@@ -471,6 +472,9 @@ def validate_body(body, schema, known_workflows=(), resolve_workflow=None, check
                                 hint="Its inputs are: " + ", ".join(needed) + ".",
                             ))
                 known_vars.update(_flatten_return_names(block))
+                if resolve_workflow is not None:
+                    # What it saves under its own names too: nothing on the step lists those.
+                    known_vars.update(linked_outputs(block, resolve_workflow))
                 continue
 
             instrument_schema = schema.get(instrument)
@@ -524,8 +528,9 @@ def summarise(issues):
     return "Valid against the current deck."
 
 
-def unbound_variables(body, schema=None):
-    """The '#variables' a body reads that nothing inside it ever sets.
+def unbound_variables(body, schema=None, resolve_workflow=None):
+    """The '#variables' a body reads that nothing inside it ever sets. With `resolve_workflow`,
+    what a workflow it links saves counts as set: the run binds it like any step's result.
 
     These are not errors in a saved workflow — they are how it stays reusable: the Configure
     page fills them from a spreadsheet and an optimization run fills them per trial. They *are*
@@ -580,5 +585,7 @@ def unbound_variables(body, schema=None):
                 if var_name:
                     known.add(var_name)
             known.update(_flatten_return_names(block))
+            if resolve_workflow is not None and instrument == LIBRARY_INSTRUMENT:
+                known.update(linked_outputs(block, resolve_workflow))
 
     return unbound

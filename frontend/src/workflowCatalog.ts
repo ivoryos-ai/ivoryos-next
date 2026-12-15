@@ -111,7 +111,7 @@ export function putSavedWorkflow(name: string, body: any) {
   next.set(name, {
     // The rest of its row (the compatibility verdict among it) is read with the next refresh,
     // which the edge's announcement of this save starts.
-    summary: { ...(before || {}), name, version: body?.version, body_hash: body?.body_hash, description: body?.description },
+    summary: { ...(before || {}), io: undefined, name, version: body?.version, body_hash: body?.body_hash, description: body?.description },
     body,
   });
   set({ catalog: next, ready: true });
@@ -158,7 +158,12 @@ export function libraryToolbox(catalog: WorkflowCatalog, instruments: Record<str
   for (const [name, { summary, body }] of catalog) {
     library[name] = {
       description: body?.description || 'Saved Workflow from Library',
-      parameters: scanDynamicParams(body),
+      // What a step linking it fills in: not a name it saves itself before reading it. The edge
+      // works both lists out with the workflows it links (workflows.py workflow_io); a workflow
+      // just saved has no row yet, so its body is read until the next refresh.
+      parameters: summary.io
+        ? Object.fromEntries((summary.io.inputs || []).map((i: any) => [i.name, { type: i.type || 'str', required: true }]))
+        : scanDynamicParams(body, linked => (library[linked]?.return_paths || []).map((l: any) => l.path)),
       return_type: 'None',
       // The full saved body, so a Copy-mode drag can inline the real steps without a second round
       // trip, and so Detach can turn a link back into an editable copy.
@@ -168,7 +173,7 @@ export function libraryToolbox(catalog: WorkflowCatalog, instruments: Record<str
       compatibility: summary.compatibility,
       // What it saves, as the outputs of a step that links it (shared-ui workflowOutputs): the
       // same names, renamable on the step, and numeric ones offered to Optimize.
-      return_paths: workflowOutputs(body, (inst, method) => getReturnLeaves(lookup[inst]?.[method])),
+      return_paths: summary.io?.outputs ?? workflowOutputs(body, (inst, method) => getReturnLeaves(lookup[inst]?.[method])),
     };
   }
   return library;

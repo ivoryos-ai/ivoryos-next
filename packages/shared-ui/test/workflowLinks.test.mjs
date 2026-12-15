@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { importSource } from './tsImport.mjs';
 
-const { linkChangeKey, linkChangeText, viaText, countLinked, describeUsers } = await importSource('workflowLinks');
+const { linkChangeKey, linkChangeText, loopPath, loopBelow, viaText, countLinked, describeUsers } = await importSource('workflowLinks');
 
 test('a change says what happened to the version that runs', () => {
   assert.equal(linkChangeText({ kind: 'behind', name: 'wash', via: [], version: 1, head_version: 2 }),
@@ -15,6 +15,21 @@ test('a change says what happened to the version that runs', () => {
     'v7 no longer exists');
   assert.equal(linkChangeText({ kind: 'missing', name: 'wash', via: [], head_version: null }),
     'no longer exists');
+});
+
+test('a loop is said start to start, and no further up than where it begins', () => {
+  // On L1's canvas: L2, which uses L1.
+  assert.deepEqual(loopPath({ name: 'L1', via: ['L2'] }), ['L1', 'L2', 'L1']);
+  // On another workflow's canvas, using L1: the loop is between those two.
+  assert.deepEqual(loopPath({ name: 'L1', via: ['L1', 'L2'] }), ['L1', 'L2', 'L1']);
+  assert.match(linkChangeText({ kind: 'loop', name: 'L1', via: ['L2'] }), /L1 › L2 › L1.*will not run/);
+});
+
+test('the step that makes the loop is the one marked', () => {
+  const back = { name: 'L1', mode: 'pinned', version: 1, cycle: true };
+  assert.deepEqual(loopBelow({ name: 'L2', mode: 'pinned', uses: [back] }), ['L1', 'L2', 'L1']);
+  assert.equal(loopBelow({ name: 'wash', mode: 'pinned', uses: [] }), null);
+  assert.equal(loopBelow(undefined), null);
 });
 
 test('a closed notice stays closed for that change and no other', () => {

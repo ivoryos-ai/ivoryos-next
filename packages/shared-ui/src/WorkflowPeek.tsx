@@ -16,14 +16,18 @@
  * what uses it above and what it uses below, and every workflow on it opens here too.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ChevronRight, Layers, Link2, PencilLine, Scissors, X } from 'lucide-react';
 
-import { LIBRARY_INSTRUMENT, flattenSavedBody, type SavedWorkflowBody } from './workflowBody';
+import {
+  LIBRARY_INSTRUMENT, flattenSavedBody, linkRenames, savedStepNames, scanDynamicParams, workflowOutputs,
+  type SavedWorkflowBody,
+} from './workflowBody';
 import { valueText } from './paramTypes';
 import { besideDock, drawerBesideDock } from './dockSpace';
 import { LinkMap, type LinkMapPick } from './LinkMap';
-import { countLinked, linkChangeText, viaText, type LinkMapData, type LinkNode } from './workflowLinks';
+import { countLinked, linkChangeText, linkNodeOf, viaText, type LinkMapData, type LinkNode, type WorkflowIO } from './workflowLinks';
+import { Reference, WorkflowIOPanel, referenceName } from './WorkflowIO';
 
 export type WorkflowPeekTarget = {
   name: string;
@@ -31,6 +35,11 @@ export type WorkflowPeekTarget = {
   mode?: 'pinned' | 'latest';
   /** Values the caller filled in for the workflow's `#vars`, so the preview shows real numbers. */
   params?: Record<string, any>;
+  /** The names saved by the steps before the link, so a `#name` it is given can be told apart: an
+   *  earlier step's value, or one the run still has to ask for. */
+  saved?: string[];
+  /** The outputs the link saves under another name: `{name in the workflow: name here}`. */
+  renames?: Record<string, string>;
   /**
    * The workflow being edited, rather than a saved one: it has no steps to show here (they are on
    * the canvas beside the drawer), only its links.
@@ -61,7 +70,7 @@ type Props = {
   onEditOther?: (name: string, version?: number) => void;
   /** Where Edit goes, for the button's text. Cloud edits in Edge Sequence, not the Designer. */
   editLabel?: string;
-  /** Replaces the default read-only note, which talks about detaching (a Designer action). */
+  /** A line under the name, when the host has something to say about these steps. */
   note?: React.ReactNode;
   /**
    * The workflow is being used as a step inside another, where only its main steps run
@@ -205,13 +214,6 @@ export function WorkflowPeek({
   const shownLoading = hostHasBody ? !!isLoading : (!isCanvas && bodies.key === loadKey && !bodies.value && !bodies.error);
   const map = links.key === loadKey ? links.value : undefined;
 
-  // What the chain says about each workflow this one links, to mark the rows that open them.
-  const linked = useMemo(() => {
-    const byKey = new Map<string, LinkNode>();
-    (map?.uses || []).forEach(n => byKey.set(`${n.name}@${n.mode === 'latest' ? 'latest' : n.version}`, n));
-    return byKey;
-  }, [map]);
-
   if (!target || !current) return null;
 
   const params = current.params || {};
@@ -222,11 +224,26 @@ export function WorkflowPeek({
   // Inside another workflow a link is a step: its main steps only, whatever the host said of the target.
   const stepOnly = atTarget ? !!mainOnly : trail.length > 1;
   const parent = trail.length > 1 ? trail[trail.length - 2] : null;
+  // What it takes and what it saves. The edge's answer when the host can ask for it; otherwise
+  // read off the steps in hand, unless some are links: their steps are not here to read, and
+  // "nothing saved" would be wrong.
+  const holdsLinks = flattenSavedBody(shownBody ?? undefined).some((b: any) => b.instrument === LIBRARY_INSTRUMENT);
+  const io: WorkflowIO | null = isCanvas ? null : map?.outputs ? map : shownBody && !holdsLinks && !canMap ? {
+    inputs: Object.entries(scanDynamicParams(shownBody, () => [])).map(([name, p]: [string, any]) => ({ name, type: p.type })),
+    outputs: workflowOutputs(shownBody, () => []),
+  } : null;
+  const savedBefore = new Set(current.saved || []);
+  const outputsOfLink = (block: any) =>
+    (linkNodeOf(map?.uses, String(block.action || block.method || ''), block.ref)?.outputs || []).map(o => o.path);
   const linkedCount = map ? countLinked(map.uses) + map.users.length : 0;
   const showTabs = canMap && !isCanvas;
   // Shown as a link of something (a step on the canvas, a node on Cloud, a step of the workflow
   // above), or as a saved workflow opened on its own (from the Library, or one that uses another).
   const asLink = trail.length > 1 || (atTarget && (!!origin || hostHasBody));
+  // Which version this is, on hover: the card or row that opened it already says.
+  const versionNote = isCanvas ? undefined
+    : tracksLatest || !current.version ? 'Runs the newest saved version'
+    : `${asLink ? 'Pinned to ' : ''}v${current.version}`;
 
   const pick = (p: LinkMapPick) => {
     if (p.direction === 'down') { stepInto(p.path.map(crumbFromNode)); return; }
@@ -238,24 +255,28 @@ export function WorkflowPeek({
   };
 
   const back = () => {
-    if (trail.length > 1) { setTrail(trail.slice(0, -1)); return; }
     const before = past[past.length - 1];
     if (before) { setPast(past.slice(0, -1)); setTrail(before); }
   };
-  const canGoBack = trail.length > 1 || past.length > 0;
+  // The breadcrumb is the way back. Only a jump to a workflow that uses this one leaves it, and
+  // only there is a Back arrow needed.
+  const jumped = trail.length <= 1 && past.length > 0;
 
   return (
     <>
       {/* Deliberately light: the canvas behind stays legible, since the reason to open this is to
-          read the linked steps against the steps around them. */}
-      <div className="fixed inset-0 z-[110] bg-black/20" style={besideDock} onClick={onClose} />
+          read the linked steps against the steps around them. A click on it does nothing: the
+          panel is moved around in, and one stray click lost the place. */}
+      <div className="fixed inset-0 z-[110] bg-black/20" style={besideDock} />
 
       <aside style={drawerBesideDock('28rem')} className="fixed inset-y-0 right-0 z-[120] w-full flex flex-col bg-white dark:bg-[#111] border-l border-gray-200 dark:border-white/10 shadow-2xl">
         <header className="shrink-0 px-4 py-3.5 border-b border-gray-200 dark:border-white/10">
-          {/* The way here. Each step back is a click; the first is where the drawer was opened from. */}
-          {(origin || trail.length > 1 || canGoBack) && (
-            <nav aria-label="Chain" className="flex items-center gap-1 flex-wrap mb-2 text-[11px] text-gray-500 dark:text-gray-400">
-              {canGoBack && (
+          {/* The breadcrumb: the way here, each workflow on it a click back. It starts at the one on
+              the canvas, which is only named: going there would close the panel, and that is what
+              the close button is for. */}
+          {(origin || trail.length > 1 || jumped) && (
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1 flex-wrap mb-2 text-[11px] text-gray-500 dark:text-gray-400">
+              {jumped && (
                 <button type="button" onClick={back} title="Back" aria-label="Back"
                   className="p-1 -ml-1 rounded hover:bg-gray-100 dark:hover:bg-white/10 hover:text-gray-800 dark:hover:text-gray-100">
                   <ArrowLeft className="w-3.5 h-3.5" />
@@ -263,10 +284,7 @@ export function WorkflowPeek({
               )}
               {origin && past.length === 0 && (
                 <>
-                  <button type="button" onClick={onClose} title="Back to the canvas"
-                    className="max-w-[10rem] truncate hover:text-gray-800 dark:hover:text-gray-100 hover:underline">
-                    {origin}
-                  </button>
+                  <span className="max-w-[10rem] truncate">{origin}</span>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
                 </>
               )}
@@ -291,25 +309,12 @@ export function WorkflowPeek({
 
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                <Link2 className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-[10px] font-bold uppercase tracking-wider">
-                  {isCanvas ? 'Linked workflows' : asLink ? 'Linked workflow' : 'Saved workflow'}
-                </span>
-              </div>
               {/* Verbatim — a user-chosen workflow name, not an introspected identifier. */}
-              <h2 className="text-base font-bold text-gray-900 dark:text-white mt-0.5 break-words">
+              <h2 title={versionNote} className="text-base font-bold text-gray-900 dark:text-white break-words">
                 {current.name}
               </h2>
-              {!isCanvas && (
-                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
-                  {tracksLatest
-                    ? 'Tracks the latest saved version'
-                    : current.version
-                      ? (asLink ? `Pinned to v${current.version}` : `v${current.version}`)
-                      : 'Resolves to the latest version'}
-                  {total ? ` · ${total} step${total === 1 ? '' : 's'}` : ''}
-                </p>
+              {shownBody?.description && (
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 break-words">{shownBody.description}</p>
               )}
             </div>
             <button
@@ -321,14 +326,9 @@ export function WorkflowPeek({
             </button>
           </div>
 
-          {atTarget && !isCanvas && asLink && view === 'steps' && (
+          {atTarget && !isCanvas && asLink && view === 'steps' && note && (
             <p className="mt-2.5 text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-white/[0.03] border border-gray-200 dark:border-white/10 rounded-lg px-2 py-1.5">
-              {note ?? (
-                <>
-                  These steps belong to <strong className="font-semibold">{current.name}</strong> and are read-only
-                  here. Editing that workflow changes this one too — detach to get an editable copy.
-                </>
-              )}
+              {note}
             </p>
           )}
 
@@ -396,7 +396,7 @@ export function WorkflowPeek({
                       ))}
                     </ul>
                   )}
-                  <LinkMap data={map} selfLabel={current.name} onPick={pick} />
+                  <LinkMap data={map} selfLabel={current.name} selfIO={!isCanvas} onPick={pick} />
                 </>
               )}
             </>
@@ -415,16 +415,25 @@ export function WorkflowPeek({
                 <p className="text-sm text-gray-400 py-8 text-center">This workflow has no steps.</p>
               )}
 
+              {!shownLoading && !shownError && io && total > 0 && (
+                <WorkflowIOPanel io={io} params={params} saved={savedBefore} renames={current.renames}
+                  asStep={stepOnly} asLink={asLink} />
+              )}
+
               {!shownLoading && !shownError && PHASES.map(({ key, label }) => {
                 const blocks = phaseBlocks(shownBody, key);
                 if (!blocks.length) return null;
                 const notRun = stepOnly && key !== 'script';
+                // What each step here can read, and what it leaves for the next.
+                const readable = new Set(savedBefore);
+                if (!stepOnly && key !== 'prep') phaseBlocks(shownBody, 'prep').forEach(b => savedStepNames(b, () => outputsOfLink(b)).forEach(n => readable.add(n)));
+                if (!stepOnly && key === 'cleanup') phaseBlocks(shownBody, 'script').forEach(b => savedStepNames(b, () => outputsOfLink(b)).forEach(n => readable.add(n)));
                 return (
                   <section key={key} className={`mb-4 last:mb-0 ${notRun ? 'opacity-50' : ''}`}
                     title={notRun ? `Not run here: used as a step, a workflow runs its main steps only. Its ${label.toLowerCase()} runs when it is run on its own or as a stage.` : undefined}>
                     <div className="flex items-center gap-2 mb-1.5">
                       <div className="h-px bg-gray-200 dark:bg-white/10 flex-1" />
-                      <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">
+                      <span className="text-[11px] font-medium text-gray-400">
                         {label} · {blocks.length}{notRun ? ' · not run as a step' : ''}
                       </span>
                       <div className="h-px bg-gray-200 dark:bg-white/10 flex-1" />
@@ -435,17 +444,26 @@ export function WorkflowPeek({
                         const isBatch = !!(block.batch_action ?? block.isBatchAction);
                         const instrument = block.instrument || block.module || '';
                         const method = block.action || block.method || '';
-                        const argLine = args.length > 0 && (
+                        const before = new Set(readable);
+                        const saves = savedStepNames(block, () => outputsOfLink(block));
+                        saves.forEach(n => readable.add(n));
+                        const argLine = (args.length > 0 || saves.length > 0) && (
                           <p className="text-[11px] text-gray-500 dark:text-gray-400 font-mono mt-0.5 break-words text-left">
                             {args.map(([k, v]) => {
                               const value = resolved(v, params);
                               const substituted = value !== v;
+                              const reference = referenceName(value);
                               return (
                                 <span key={k} className={substituted ? 'text-gray-900 dark:text-white' : ''}>
-                                  {k}={typeof value === 'object' ? JSON.stringify(value) : valueText(value)}{' '}
+                                  {k}={reference !== null
+                                    ? <Reference name={reference} reused={before.has(reference)} />
+                                    : typeof value === 'object' ? JSON.stringify(value) : valueText(value)}{' '}
                                 </span>
                               );
                             })}
+                            {saves.length > 0 && (
+                              <span title="Saved under this name, for later steps to read" className="text-gray-900 dark:text-white whitespace-nowrap">→ {saves.join(', ')}</span>
+                            )}
                           </p>
                         );
                         const number = (
@@ -458,12 +476,14 @@ export function WorkflowPeek({
                         if (instrument === LIBRARY_INSTRUMENT && method) {
                           const ref = block.ref || {};
                           const follows = ref.mode === 'latest' || !ref.version;
-                          const node = linked.get(`${method}@${follows ? 'latest' : ref.version}`);
+                          const node = linkNodeOf(map?.uses, String(method), ref);
                           const into: WorkflowPeekTarget = {
                             name: String(method),
                             version: follows ? node?.version ?? undefined : ref.version,
                             mode: follows ? 'latest' : 'pinned',
                             params: resolved(block.args || block.params || {}, params),
+                            saved: [...before],
+                            renames: linkRenames(block),
                           };
                           const canOpen = !!loadWorkflow && !node?.missing && !node?.cycle;
                           const row = (
@@ -513,7 +533,7 @@ export function WorkflowPeek({
                                     {String(method).replace(/_/g, ' ')}
                                   </span>
                                   {key === 'script' && isBatch && (
-                                    <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-500/20 dark:text-purple-300 dark:border-purple-700/40">
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-500/20 dark:text-purple-300 dark:border-purple-700/40">
                                       <Layers className="w-2.5 h-2.5" /> Batch
                                     </span>
                                   )}
@@ -537,34 +557,24 @@ export function WorkflowPeek({
         {atTarget && !isCanvas && (onDetach || onEdit) && (
           <footer className="shrink-0 px-4 py-3 border-t border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/[0.02] space-y-2">
             {onEdit && (
-              <>
                 <button
                   onClick={onEdit}
+                  title={`Opens ${current.name} itself. A link pinned to a version keeps it until it is updated.`}
                   className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-white border border-accent-tint text-accent-fg hover:bg-accent-soft dark:bg-white/5"
                 >
                   <PencilLine className="w-4 h-4" />
                   Edit {current.name} in {editLabel || 'the Designer'}
                 </button>
-                {asLink && (
-                  <p className="text-[10px] text-gray-400 dark:text-gray-500 text-center">
-                    Opens the linked workflow itself. Changes there affect every workflow linking to it.
-                  </p>
-                )}
-              </>
             )}
             {onDetach && (
-              <>
                 <button
                   onClick={onDetach}
+                  title={`Puts these steps here as an editable copy that no longer tracks ${current.name}.`}
                   className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 dark:bg-white/5 dark:border-emerald-700/40 dark:text-emerald-300 dark:hover:bg-white/10"
                 >
                   <Scissors className="w-4 h-4" />
                   Detach into this workflow
                 </button>
-                <p className="text-[10px] text-gray-400 dark:text-gray-500 text-center">
-                  Inlines these steps here as an editable copy, and stops tracking {current.name}.
-                </p>
-              </>
             )}
           </footer>
         )}

@@ -140,29 +140,47 @@ def template_of(steps: List[Any]) -> List[dict]:
     } for s in steps]
 
 
+def _saves(tmpl: Any) -> tuple:
+    """`(returnVar, returnBindings)` of one template step. A step expanded from a linked workflow
+    carries its names in its params, where an authored one has them of its own."""
+    tmpl = tmpl if isinstance(tmpl, dict) else {}
+    params = tmpl.get("params") if isinstance(tmpl.get("params"), dict) else {}
+    return (tmpl.get("returnVar") or params.get("_return_var") or "",
+            tmpl.get("returnBindings") or params.get("_return_bindings") or [])
+
+
+def _saved_names(tmpl: Any) -> List[str]:
+    return_var, bindings = _saves(tmpl)
+    if bindings:
+        return [b.get("var") for b in bindings if isinstance(b, dict) and b.get("var")]
+    return _split_names(return_var)
+
+
 def read_named_output(name: str, template: List[Any], steps: List[Any]) -> Any:
     """The value of one named output within one iteration's steps, in template order; '' when
-    the run has no record of it."""
-    for i, tmpl in enumerate(template):
+    the run has no record of it. A name several steps save is the last one that has a value, as
+    it is in the run: saving it again overwrote it."""
+    for i in range(len(template) - 1, -1, -1):
+        tmpl = template[i]
         if not tmpl:
             continue
         step = steps[i] if i < len(steps) else MISSING
         result = _result(step)
+        if result is MISSING:
+            continue
 
-        bindings = tmpl.get("returnBindings") or []
+        return_var, bindings = _saves(tmpl)
         binding = next((b for b in bindings if isinstance(b, dict) and b.get("var") == name), None)
         if binding is not None:
-            if result is MISSING:
-                return ""
             value = resolve_result_path(result, binding.get("path") or "")
-            return "" if value is MISSING else value
+            if value is MISSING:
+                continue
+            return value
 
-        parts = _split_names(tmpl.get("returnVar"))
+        parts = _split_names(return_var)
         if name not in parts:
             continue
         idx = parts.index(name)
-        if result is MISSING:
-            return ""
         if len(parts) == 1:
             return result
         if isinstance(result, list):
@@ -177,9 +195,7 @@ def read_named_output(name: str, template: List[Any], steps: List[Any]) -> Any:
 def named_outputs_of(steps: List[Any]) -> List[str]:
     names: List[str] = []
     for t in template_of(steps):
-        own = ([b.get("var") for b in t["returnBindings"] if isinstance(b, dict) and b.get("var")]
-               if t["returnBindings"] else _split_names(t["returnVar"]))
-        for n in own:
+        for n in _saved_names(t):
             if n not in names:
                 names.append(n)
     return names
@@ -187,13 +203,9 @@ def named_outputs_of(steps: List[Any]) -> List[str]:
 
 def template_output_names(seq_template: List[Any]) -> List[str]:
     """The names a run's `sequence_template` saves, step by step: one per field binding, else the
-    comma-separated `returnVar` list. Not deduplicated (a spreadsheet's columns never were)."""
-    names: List[str] = []
-    for t in seq_template:
-        bindings = (t or {}).get("returnBindings") or []
-        names += ([b.get("var") for b in bindings if isinstance(b, dict) and b.get("var")]
-                  if bindings else _split_names((t or {}).get("returnVar")))
-    return names
+    comma-separated `returnVar` list. Each name once: saved again, it is the same value
+    overwritten, so it is one column."""
+    return list(dict.fromkeys(n for t in seq_template for n in _saved_names(t)))
 
 
 def user_input_vars_of(steps: List[Any]) -> List[str]:
@@ -352,7 +364,7 @@ def format_run(record: Dict[str, Any]) -> Dict[str, Any]:
             return [by_key.get(k, MISSING) for k in template_keys]
 
         def shared_output(row: int, name: str) -> Any:
-            for s in main_steps:
+            for s in reversed(main_steps):  # the last one, as for any name saved twice
                 own = _get(_get(_get(s, "outputs"), "by_row"), str(row))
                 if isinstance(own, dict) and name in own:
                     return own[name]

@@ -13,6 +13,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, Layers, Link2, RefreshCw, Repeat, X } from 'lucide-react';
 import { valueText } from './paramTypes';
+import { savedNamesOf } from './returnValues';
 import { besideDock } from './dockSpace';
 
 export type ExpandedStep = {
@@ -253,6 +254,7 @@ export function WorkflowMap({ isOpen, onClose, fetchExpansion, spreadsheet, conf
 
       const stepRows = group.steps.map((step, si) => {
         const params = Object.entries(step.params || {}).filter(([k]) => !isInternalParam(k));
+        const saves = savedNamesOf(step);
         return (
           <div
             key={si}
@@ -270,9 +272,12 @@ export function WorkflowMap({ isOpen, onClose, fetchExpansion, spreadsheet, conf
                   {String(step.method || '').replace(/_/g, ' ')}
                 </span>
               </div>
-              {params.length > 0 && (
+              {(params.length > 0 || saves.length > 0) && (
                 <p className="text-[11px] text-gray-500 dark:text-gray-400 font-mono mt-0.5 break-words">
                   {params.map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : valueText(v)}`).join(', ')}
+                  {saves.length > 0 && (
+                    <span title="Saved under this name, over any earlier value of that name" className="text-gray-900 dark:text-white"> → {saves.join(', ')}</span>
+                  )}
                 </p>
               )}
             </div>

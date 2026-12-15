@@ -7,6 +7,19 @@
  * words the pages say about it, so the Designer's notice, the Library's tag and the map agree.
  */
 
+/**
+ * What a workflow asks for and what it saves, its links included (workflows.py `workflow_io`).
+ * Read at the version that runs, which a page holding only the newest bodies cannot do.
+ */
+export type WorkflowIO = {
+  /** Values a step linking it fills in. `main` is false when only its prep or cleanup reads it. */
+  inputs?: { name: string; type?: string; main?: boolean }[];
+  /** Names a workflow further down reads and nothing on the way gives: the run asks for them. */
+  open?: { name: string; via: string[] }[];
+  /** What later steps can read: a step's `return_paths`, with the links each comes up through. */
+  outputs?: { path: string; type: string; numeric: boolean; via?: string[] }[];
+};
+
 /** A workflow something links, with the workflows it links in turn. */
 export type LinkNode = {
   name: string;
@@ -28,7 +41,7 @@ export type LinkNode = {
   /** False when it no longer runs on this deck (the Library's compatibility verdict). */
   runs?: boolean;
   uses?: LinkNode[];
-};
+} & WorkflowIO;
 
 /** A workflow that links the one below it on the map, with the workflows linking it in turn. */
 export type UserNode = {
@@ -55,7 +68,8 @@ export type LinkUser = {
 
 /** Something that happened to a workflow this one uses. */
 export type LinkChange = {
-  kind: 'behind' | 'followed' | 'missing';
+  /** `loop`: it leads back to a workflow already on the way, so nothing using it will run. */
+  kind: 'behind' | 'followed' | 'missing' | 'loop';
   name: string;
   via: string[];
   mode?: 'pinned' | 'latest';
@@ -73,14 +87,33 @@ export type LinkMapData = {
   used_by: UserNode[];
   users: LinkUser[];
   changes: LinkChange[];
-};
+} & WorkflowIO;
 
 /** Names one change, so a notice a person closed stays closed until something else happens. */
 export const linkChangeKey = (change: LinkChange) =>
   `${change.kind}:${change.name}@${change.head_version ?? ''}:${change.version ?? ''}`;
 
+/** The loop a change of kind `loop` is, start to start: L1, L2, L1. */
+export function loopPath({ name, via }: Pick<LinkChange, 'name' | 'via'>): string[] {
+  const from = via.indexOf(name);
+  // Not passed on the way down: it leads back to the workflow the links were read from.
+  return from < 0 ? [name, ...via, name] : [...via.slice(from), name];
+}
+
+/** The loop a linked step is part of, read from the links below it, or null. */
+export function loopBelow(node: LinkNode | undefined, via: string[] = []): string[] | null {
+  if (!node) return null;
+  if (node.cycle) return loopPath({ name: node.name, via });
+  for (const next of node.uses || []) {
+    const found = loopBelow(next, [...via, node.name]);
+    if (found) return found;
+  }
+  return null;
+}
+
 /** What happened, in a few words: "v2 saved, this runs v1". The workflow's name is drawn beside it. */
 export function linkChangeText(change: LinkChange): string {
+  if (change.kind === 'loop') return `makes a loop (${loopPath(change).join(' › ')}), so this will not run`;
   if (change.kind === 'missing') {
     return change.head_version ? `v${change.version} no longer exists` : 'no longer exists';
   }
@@ -90,6 +123,12 @@ export function linkChangeText(change: LinkChange): string {
 
 /** "through wf2 › wf1", or nothing for a workflow linked directly. */
 export const viaText = (via: string[] | undefined) => (via?.length ? `through ${via.join(' › ')}` : '');
+
+/** The node a link is drawn as on a `uses` tree: same workflow, same version or the newest. */
+export const linkNodeOf = (nodes: LinkNode[] | undefined, name: string, ref?: { mode?: string; version?: number | null }) => {
+  const follows = !ref || ref.mode === 'latest' || !ref.version;
+  return (nodes || []).find(n => n.name === name && (follows ? n.mode === 'latest' : n.mode !== 'latest' && n.version === ref!.version));
+};
 
 /** How many workflows are on a `uses` tree, each counted once. */
 export function countLinked(uses: LinkNode[] | undefined): number {

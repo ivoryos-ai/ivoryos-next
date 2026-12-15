@@ -8,7 +8,7 @@
  * can disagree about which output belongs to which sample (AGENTS.md section 3).
  */
 
-import { readNamedOutput } from './returnValues';
+import { readNamedOutput, savedNamesOf } from './returnValues';
 import { valueText } from './paramTypes';
 
 /**
@@ -64,22 +64,17 @@ export const templateOf = (steps: any[]) => steps.map((s: any) => ({
 export const namedOutputsOf = (steps: any[]): string[] => {
   const names: string[] = [];
   for (const t of templateOf(steps)) {
-    const own = t.returnBindings?.length
-      ? t.returnBindings.map((b: any) => b.var).filter(Boolean)
-      : String(t.returnVar || '').split(',').map((v: string) => v.trim()).filter(Boolean);
-    for (const n of own) if (!names.includes(n)) names.push(n);
+    for (const n of savedNamesOf(t)) if (!names.includes(n)) names.push(n);
   }
   return names;
 };
 
 /**
  * The names a run's `sequence_template` saves, step by step: one per field binding, else the
- * comma-separated `returnVar` list. Not deduplicated (a spreadsheet's columns never were).
+ * comma-separated `returnVar` list. Each name once: a name saved again is the same value
+ * overwritten (readNamedOutput reads the last), so it is one column, not one per step.
  */
-const templateOutputNames = (seqTemplate: any[]): string[] => seqTemplate.flatMap((t: any) =>
-  t?.returnBindings?.length
-    ? t.returnBindings.map((b: any) => b.var).filter(Boolean)
-    : String(t?.returnVar || '').split(',').map((v: string) => v.trim()).filter(Boolean));
+const templateOutputNames = (seqTemplate: any[]): string[] => [...new Set(seqTemplate.flatMap(savedNamesOf))];
 
 export const isUserInputStep = (s: any) => isFlowStep(s) && s.method === 'User_Input';
 
@@ -184,7 +179,7 @@ export function formatRun(r: any): FormattedRun {
     // "Don't optimize", or one that is not a number): a column like any other, after the
     // objectives. Listing objectives only, such a value was in no table and no CSV. A name the
     // search space already has keeps its one column, the suggested value.
-    const otherOutputs = [...new Set<string>(templateOutputNames(seqTemplate))]
+    const otherOutputs = templateOutputNames(seqTemplate)
       .filter((n) => !objectiveNames.includes(n) && !paramNames.includes(n));
     vars = [...paramNames, ...objectiveNames.map((n: string) => `${n} (objective)`), ...otherOutputs];
 
@@ -288,8 +283,9 @@ export function formatRun(r: any): FormattedRun {
     // and one reading per sample. That share is the row's value; without it the step's result
     // showed under the group's first row only, as the whole plate.
     const sharedOutput = (row: number, name: string) => {
-      for (const s of mainSteps) {
-        const own = s.outputs?.by_row?.[String(row)];
+      // The last one, as for any name saved twice (readNamedOutput).
+      for (let i = mainSteps.length - 1; i >= 0; i--) {
+        const own = mainSteps[i].outputs?.by_row?.[String(row)];
         if (own && name in own) return own[name];
       }
       return undefined;

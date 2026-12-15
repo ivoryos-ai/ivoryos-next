@@ -182,7 +182,8 @@ function UsedByTag({ users, onOpen }: { users: LinkUser[]; onOpen: () => void })
  * follows the newest has taken a change, or a linked workflow is gone. Told, not applied.
  */
 function ChangedTag({ changes, onOpen }: { changes: LinkChange[]; onOpen: () => void }) {
-  const bad = changes.some(c => c.kind === 'missing');
+  const loop = changes.some(c => c.kind === 'loop');
+  const bad = loop || changes.some(c => c.kind === 'missing');
   const shown = changes.slice(0, TOOLTIP_NAMES);
   return (
     <button
@@ -193,7 +194,7 @@ function ChangedTag({ changes, onOpen }: { changes: LinkChange[]; onOpen: () => 
         : 'bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100 dark:bg-amber-500/20 dark:border-amber-700/40 dark:text-amber-300'}`}
     >
       <AlertTriangle className="w-3 h-3" />
-      {changes.length === 1 ? `${changes[0].name} ${changes[0].kind === 'missing' ? 'missing' : 'changed'}` : `${changes.length} linked changed`}
+      {loop ? 'loop, will not run' : changes.length === 1 ? `${changes[0].name} ${changes[0].kind === 'missing' ? 'missing' : 'changed'}` : `${changes.length} linked changed`}
       <span className="hidden group-hover/changed:block absolute left-0 bottom-full mb-1.5 z-50 w-max max-w-[280px] p-2.5 rounded-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900 text-[11px] font-normal text-left shadow-xl pointer-events-none">
         {shown.map((c, i) => (
           <span key={i} className="block break-words">

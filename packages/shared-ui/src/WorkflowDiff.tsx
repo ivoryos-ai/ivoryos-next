@@ -105,15 +105,15 @@ function StepCell({
           {label(step)}
         </span>
         {step.batch && (
-          <span className={`inline-flex items-center gap-0.5 text-[9px] font-bold uppercase px-1 py-0.5 rounded shrink-0 ${
+          <span className={`inline-flex items-center gap-0.5 text-[9px] font-bold px-1 py-0.5 rounded shrink-0 ${
             batchChange ? valueClass : 'bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300'
           }`}>
-            <Layers className="w-2.5 h-2.5" /> batch
+            <Layers className="w-2.5 h-2.5" /> Batch
           </span>
         )}
         {!step.batch && batchChange && (
-          <span className={`text-[9px] font-bold uppercase px-1 py-0.5 rounded shrink-0 ${valueClass}`}>
-            per row
+          <span className={`text-[9px] font-bold px-1 py-0.5 rounded shrink-0 ${valueClass}`}>
+            Per row
           </span>
         )}
       </div>
@@ -234,10 +234,10 @@ export function WorkflowDiff({
         {/* Column headings stay put while the steps scroll, so it is always clear which side is
             which — the whole point of the two-column layout. */}
         <div className="shrink-0 grid grid-cols-1 sm:grid-cols-2 gap-3 px-5 py-2 border-b border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/[0.02]">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 truncate">
+          <span className="text-[10px] font-bold text-gray-500 dark:text-gray-400 truncate">
             {fromLabel}
           </span>
-          <span className="hidden sm:flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-900 dark:text-white truncate">
+          <span className="hidden sm:flex items-center gap-1.5 text-[10px] font-bold text-gray-900 dark:text-white truncate">
             <ArrowRight className="w-3 h-3 shrink-0" />
             {toLabel}
           </span>
@@ -251,7 +251,7 @@ export function WorkflowDiff({
 
         {(paramChanges?.added.length || paramChanges?.removed.length) ? (
           <div className="shrink-0 mx-5 mt-3 rounded-lg border border-gray-200 dark:border-white/15 dark:border-white/30 bg-gray-100/60 dark:bg-white/10 px-3 py-2">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-900 dark:text-white">
+            <p className="text-[10px] font-bold text-gray-900 dark:text-white">
               This step&apos;s inputs
             </p>
             <div className="mt-1 space-y-0.5">
@@ -282,7 +282,7 @@ export function WorkflowDiff({
               {/* On a narrow screen the pair stacks, so the left cell is labelled to keep the
                   before/after reading order unambiguous. */}
               <div className="min-w-0">
-                <span className="sm:hidden block text-[9px] font-bold uppercase tracking-wider text-gray-400 mb-0.5">
+                <span className="sm:hidden block text-[9px] font-bold text-gray-400 mb-0.5">
                   {fromLabel}
                 </span>
                 <StepCell
@@ -294,7 +294,7 @@ export function WorkflowDiff({
                 />
               </div>
               <div className="min-w-0">
-                <span className="sm:hidden block text-[9px] font-bold uppercase tracking-wider text-gray-700 dark:text-gray-200 mb-0.5">
+                <span className="sm:hidden block text-[9px] font-bold text-gray-700 dark:text-gray-200 mb-0.5">
                   {toLabel}
                 </span>
                 <StepCell

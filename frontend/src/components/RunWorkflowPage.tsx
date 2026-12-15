@@ -1,6 +1,7 @@
 "use client";
 import { unmodifiedSavedWorkflowName } from '@/savedWorkflow';
 import { API_BASE } from '@/config';
+import { canvasWorkflowName } from '@/designerHandoff';
 import { useEdgeTopic } from '@/edgeSocket';
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -65,6 +66,9 @@ async function expandLinkedBlocks(seqs: { prep: any[]; sequence: any[]; cleanup:
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          // A link leading back to the workflow on the canvas is a loop: left as it is here, and
+          // refused by the run.
+          canvas: canvasWorkflowName() || undefined,
           prep: seqs.prep.map(toWireBlock),
           sequence: seqs.sequence.map(toWireBlock),
           cleanup: seqs.cleanup.map(toWireBlock),
@@ -85,10 +89,8 @@ async function expandLinkedBlocks(seqs: { prep: any[]; sequence: any[]; cleanup:
       method: step.method,
       schema: instruments?.[step.instrument]?.[step.method] || { parameters: {} },
       // The expander's bookkeeping (`_phase`, `_parent_workflow`, ...) is not an argument, so it
-      // is left out. `_return_aliases` stays: it is the rename a link gave an inner output
-      // (`classification` saved here as `class_IBP`), and the queue binds the value under both
-      // names from it (with_aliases). Dropped, the run was refused before it started, because
-      // a later step reading the renamed name had nothing before it that saved it.
+      // is left out. A link's rename is already in the names the step saves (below);
+      // `_return_aliases` is how an edge from before that carried it, so it stays.
       params: Object.fromEntries(
         Object.entries(step.params || {}).filter(([k]) => !k.startsWith('_') || k === '_return_aliases')
       ),
@@ -226,6 +228,7 @@ export default function RunWorkflowPage({ mode, stage }: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        canvas: editing ? undefined : canvasWorkflowName() || undefined,
         prep: prepSequence.map(toWireBlock),
         sequence: sequence.map(toWireBlock),
         cleanup: cleanupSequence.map(toWireBlock),
@@ -234,7 +237,7 @@ export default function RunWorkflowPage({ mode, stage }: {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Could not expand this sequence.');
     return data;
-  }, [prepSequence, sequence, cleanupSequence]);
+  }, [prepSequence, sequence, cleanupSequence, editing]);
 
   useEffect(() => {
     fetch(`${API_BASE}/api/status`)
@@ -604,11 +607,12 @@ export default function RunWorkflowPage({ mode, stage }: {
     if (executionState.results.length === 0) return;
     // One step can save several named outputs (one per field of a structured return value), so
     // each name is its own column and each is read back through its own return pointer.
-    const returnVars = sequence.flatMap(b =>
+    // A name saved by several steps is one column, its last value (readNamedOutput).
+    const returnVars = Array.from(new Set(sequence.flatMap(b =>
       b.returnBindings?.length
         ? b.returnBindings.map((bind: { path: string; var: string }) => bind.var).filter(Boolean)
         : String(b.returnVar || '').split(',').map(v => v.trim()).filter(Boolean)
-    );
+    )));
     const headerCols = [...variables, ...returnVars];
     const header = headerCols.join(',');
 
@@ -757,6 +761,8 @@ export default function RunWorkflowPage({ mode, stage }: {
       const payload = {
         // Editing keeps the queued run's name unless a new one is typed.
         name: editing ? experimentName.trim() : await buildRunName(`${localStorage.getItem('ivoryos_editing_workflow') || 'Spreadsheet'} Run`, experimentName, API_BASE),
+        // Whose steps these are, so a link leading back to it is refused as a loop.
+        canvas: editing ? undefined : canvasWorkflowName() || undefined,
         ...body,
       };
 

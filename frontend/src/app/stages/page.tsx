@@ -100,7 +100,7 @@ export default function StagesPage() {
           prefix: `${workflowName || 'Staged'} Run`,
           name: experimentName.trim(),
           // A stage nobody had to set up runs as designed; the others as their configurator built them.
-          stages: stages.map((stage) => ({ ...(activeSettings(savedStage(stage, draft))?.payload || plainPayload(stage)), name: stage.name })),
+          stages: stages.map((stage) => ({ ...(activeSettings(savedStage(stage, draft))?.payload || plainPayload(stage)), name: stage.name, canvas: workflowName || undefined })),
         }),
       });
       const data = await res.json();

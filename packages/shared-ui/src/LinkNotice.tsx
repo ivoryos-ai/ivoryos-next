@@ -11,12 +11,15 @@
  *
  * One line: the first change, how many more, the way to the chain, and a way to close it. Closing
  * is remembered by the host for these changes only, so the next change says so again.
+ *
+ * A loop is the exception: it is not news but a workflow that will not run, so it is said first,
+ * with the step to take out, and cannot be closed. It shows as the loop is made, before a save.
  */
 
 import React from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 
-import { linkChangeText, viaText, type LinkChange } from './workflowLinks';
+import { linkChangeText, loopPath, viaText, type LinkChange } from './workflowLinks';
 
 type Props = {
   changes: LinkChange[];
@@ -29,7 +32,8 @@ export function LinkNotice({ changes, onView, onDismiss }: Props) {
   if (!changes.length) return null;
   const first = changes[0];
   const rest = changes.length - 1;
-  const bad = changes.some(c => c.kind === 'missing');
+  const loop = first.kind === 'loop';
+  const bad = loop || changes.some(c => c.kind === 'missing');
   const everything = changes
     .map(c => `${c.name}: ${linkChangeText(c)}${c.via.length ? ` (${viaText(c.via)})` : ''}`)
     .join('\n');
@@ -44,8 +48,13 @@ export function LinkNotice({ changes, onView, onDismiss }: Props) {
     >
       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
       <span className="min-w-0 flex-1 truncate">
-        <strong className="font-semibold">{first.name}</strong> {linkChangeText(first)}
-        {first.via.length > 0 && <span className="opacity-70"> · {viaText(first.via)}</span>}
+        {loop ? <>
+          <strong className="font-semibold">Loop: {loopPath(first).join(' › ')}.</strong>
+          {' '}This will not run until the {first.via[0] || first.name} step is taken out.
+        </> : <>
+          <strong className="font-semibold">{first.name}</strong> {linkChangeText(first)}
+          {first.via.length > 0 && <span className="opacity-70"> · {viaText(first.via)}</span>}
+        </>}
         {rest > 0 && <span className="opacity-70"> · and {rest} more</span>}
       </span>
       {onView && (
@@ -54,7 +63,7 @@ export function LinkNotice({ changes, onView, onDismiss }: Props) {
           See links
         </button>
       )}
-      {onDismiss && (
+      {onDismiss && !loop && (
         <button type="button" onClick={onDismiss} title="Close until something else changes" aria-label="Close"
           className="shrink-0 p-1 -mr-1 rounded hover:bg-black/5 dark:hover:bg-white/10">
           <X className="w-3.5 h-3.5" />

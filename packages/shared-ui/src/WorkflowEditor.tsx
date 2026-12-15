@@ -2,12 +2,13 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd';
-import { ArrowRight, Trash2, Settings2, ChevronDown, AlertTriangle, Eye, EyeOff, PanelRightOpen, ChevronRight, Search, Layers, Link2, Copy, CopyPlus, Scissors, ListChecks, MoreHorizontal, Wrench, ShieldCheck, Grid3x3, Plus, X, Workflow as WorkflowIcon } from 'lucide-react';
+import { ArrowRight, CornerLeftUp, Trash2, Settings2, ChevronDown, AlertTriangle, Eye, EyeOff, PanelRightOpen, ChevronRight, Search, Layers, Link2, Copy, CopyPlus, Scissors, ListChecks, MoreHorizontal, Wrench, ShieldCheck, Grid3x3, Plus, Repeat, X, Workflow as WorkflowIcon } from 'lucide-react';
 import {
   LIBRARY_INSTRUMENT,
   collectReturnVars,
   detachLink,
   groupBounds,
+  linkRenames,
   newGroupId,
   diffSteps,
   flattenSavedBody,
@@ -24,7 +25,7 @@ import { DictInput } from './DictInput';
 import { BoolSelect } from './BoolSelect';
 import { compactValue, dictProblems, readDictValue } from './dictArgs';
 import { WorkflowPeek, type WorkflowPeekTarget } from './WorkflowPeek';
-import type { LinkMapData } from './workflowLinks';
+import { linkNodeOf, loopBelow, type LinkMapData, type LinkNode } from './workflowLinks';
 import { WorkflowDiff } from './WorkflowDiff';
 import { SuggestInput } from './SuggestInput';
 import { AutoFillToggle, FoldAllToggle, LOGIC_TOOLS, ToolChip, ToolboxGroupHeader, ToolboxGroupTitle, ToolboxInstrumentHeader, logicStepLook } from './Toolbox';
@@ -182,6 +183,17 @@ interface WorkflowEditorProps {
    */
   loadLinks?: (target: WorkflowPeekTarget) => Promise<LinkMapData>;
   /**
+   * The workflows the canvas links, as the edge describes them: what each one takes and saves at
+   * the version its link is pinned to. Without it a link shows what the newest version does.
+   */
+  linkNodes?: LinkNode[];
+  /**
+   * Saved workflows that use the open one, directly or through others. Adding one here, linked or
+   * copied (a copy brings its links along), makes a loop, so the toolbox shows it but does not
+   * give it out.
+   */
+  usersOfCurrent?: ReadonlySet<string>;
+  /**
    * The workflow currently open. Used to keep it out of its own toolbox — a workflow cannot
    * reuse itself, and the server refuses such a save outright, so offering it is a dead end.
    * Tracked as a prop rather than captured when the toolbox is built, because the Designer can
@@ -205,6 +217,8 @@ export default function WorkflowEditor({
   fetchWorkflowVersion,
   onEditWorkflow,
   loadLinks,
+  linkNodes,
+  usersOfCurrent,
   currentWorkflowName
 }: WorkflowEditorProps) {
   const [expandedToolbox, setExpandedToolbox] = useState<Record<string, boolean>>({});
@@ -453,7 +467,8 @@ const HOLD_TO_SWITCH_MS = 500;
           }
         }
         if (!body) continue;
-        const params = scanDynamicParams(body);
+        const params = scanDynamicParams(body,
+          linked => (instruments[LIBRARY_INSTRUMENT]?.[linked]?.return_paths || []).map((l: any) => l.path));
         setPinnedParams(prev => (prev[key] ? prev : { ...prev, [key]: params }));
       }
     })();
@@ -542,7 +557,7 @@ const HOLD_TO_SWITCH_MS = 500;
         // Optimization run needs bound. It deliberately does not touch a copy — a copy arrives
         // with the protocol's real arguments, and overwriting those with #var would throw the
         // protocol away.
-        if (autoFillVariables && blocks.length === 1 && blocks[0].ref) {
+        if (autoFillVariables && reuseMode === 'link' && blocks.length === 1 && blocks[0].ref) {
           blocks[0].params = buildDefaultParams(blocks[0].schema?.parameters, true);
         }
         // A copied protocol brings its output variables with it; rename any that this workflow is
@@ -709,17 +724,21 @@ const HOLD_TO_SWITCH_MS = 500;
     });
   };
 
-  // A linked step placed before workflows listed their outputs has none in its snapshot; take the
-  // toolbox's list, so its outputs show here and reach Optimize. Not an edit (the signature
-  // ignores the schema snapshot), so nothing turns "Unsaved".
+  // What a linked step saves, as the version it runs does: the edge's list for that version, else
+  // the toolbox's (the newest) for a step with none in its snapshot. Kept on the step so #name
+  // suggestions, Run or Configure, and Optimize read it. A snapshot goes stale when a workflow
+  // further down changes, so it is put right whenever the edge says otherwise. Not an edit (the
+  // signature ignores the schema snapshot), so nothing turns "Unsaved".
   useEffect(() => {
     const live = statusData?.instruments?.[LIBRARY_INSTRUMENT] || {};
     const patch = (list: SequenceBlock[]) => {
       let changed = false;
       const next = list.map(b => {
-        if (b.instrument !== LIBRARY_INSTRUMENT || Array.isArray((b.schema as any)?.return_paths)) return b;
-        const paths = live[b.method]?.return_paths;
-        if (!Array.isArray(paths)) return b;
+        if (b.instrument !== LIBRARY_INSTRUMENT) return b;
+        const had = (b.schema as any)?.return_paths;
+        const told = linkNodeOf(linkNodes, b.ref?.name || b.method, b.ref)?.outputs;
+        const paths = told ?? (Array.isArray(had) ? had : live[b.method]?.return_paths);
+        if (!Array.isArray(paths) || paths === had || JSON.stringify(paths) === JSON.stringify(had)) return b;
         changed = true;
         return { ...b, schema: { ...(b.schema || {}), return_paths: paths } };
       });
@@ -729,7 +748,7 @@ const HOLD_TO_SWITCH_MS = 500;
     if (p) setPrepSequence(p);
     if (m) setSequence(m);
     if (c) setCleanupSequence(c);
-  }, [statusData, prepSequence, sequence, cleanupSequence]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [statusData, linkNodes, prepSequence, sequence, cleanupSequence]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // One step is open for editing at a time; every other step shows its one-line summary. A
   // click anywhere outside the open step closes it (see the effect below), so finishing an edit
@@ -790,6 +809,8 @@ const HOLD_TO_SWITCH_MS = 500;
       version: block.ref.version,
       mode: block.ref.mode,
       params: block.params || {},
+      saved: getVariablesBefore(listId, getSequenceList(listId).findIndex(b => b.id === block.id)),
+      renames: linkRenames(block),
     };
 
     setPeek({ target, listId, blockId: block.id });
@@ -1106,7 +1127,7 @@ const HOLD_TO_SWITCH_MS = 500;
         type="button"
         onClick={() => toggleSelectMode(listId)}
         title={on ? 'Leave select mode' : 'Select several steps to put them in a group'}
-        className={`flex items-center space-x-1.5 text-[11px] font-medium uppercase tracking-wide transition-colors ${
+        className={`flex items-center space-x-1.5 text-[11px] font-medium transition-colors ${
           on
             ? 'text-gray-900 dark:text-white'
             : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
@@ -1646,6 +1667,8 @@ const HOLD_TO_SWITCH_MS = 500;
                     // Straight from the pinned body, so the fields shown are the ones this step
                     // will really pass — the stored snapshot is only a fallback until it resolves.
                     effectiveSchema = pinnedParams[pinnedTarget.key];
+                    const told = linkNodeOf(linkNodes, pinnedTarget.name, block.ref)?.inputs;
+                    if (told) effectiveSchema = Object.fromEntries(told.map(i => [i.name, { type: i.type || 'str', required: true }]));
                   } else if (block.instrument !== LIBRARY_INSTRUMENT
                       && liveSchema
                       && (!effectiveSchema || Object.keys(effectiveSchema).length === 0)) {
@@ -1656,6 +1679,8 @@ const HOLD_TO_SWITCH_MS = 500;
                   if (isMissing) {
                       blockWarnings.push(`Method '${block.instrument}.${block.method}' no longer exists.`);
                   }
+                  const loop = pinnedTarget ? loopBelow(linkNodeOf(linkNodes, pinnedTarget.name, block.ref)) : null;
+                  if (loop) blockWarnings.push(`Makes a loop: ${loop.join(' › ')}. Take this step out.`);
 
                   // Deliberately no warning for a parameter the schema doesn't list. For a
                   // linked block that only means the *newer* version dropped it — this step is
@@ -1959,9 +1984,6 @@ const HOLD_TO_SWITCH_MS = 500;
                                           Linked to {source}
                                           {tracksLatest ? ' · tracks latest' : pinned ? ` · v${pinned}` : ''}
                                         </span>
-                                        <span className="text-emerald-600/70 dark:text-emerald-500/70 shrink-0">
-                                          edits to {source} change this step
-                                        </span>
                                         {isStale && !tracksLatest && (
                                           <button
                                             type="button"
@@ -2018,8 +2040,12 @@ const HOLD_TO_SWITCH_MS = 500;
                                     };
                                     // `unit`: what the value is in (the Safety page's choice for the
                                     // field, or the driver's own declaration), shown after it.
-                                    type Arg = { key: string; name: string; text: string; tone: 'set' | 'var' | 'default' | 'missing' | 'empty'; unit?: string };
+                                    type Arg = { key: string; name: string; text: string; tone: 'set' | 'var' | 'default' | 'missing' | 'empty'; unit?: string; reused?: boolean };
                                     const args: Arg[] = [];
+                                    // A `#name` an earlier step saves is its value, reused; any other is
+                                    // filled in when the run is set up. Marked, since which one it is
+                                    // decides what the Run page will ask for.
+                                    const savedBefore = isExpanded ? [] : getVariablesBefore(listId, index);
                                     const add = (key: string, name: string, pData: any) => {
                                       let v = valueAt(key);
                                       // A dict saved as text (before the table, or imported) reads as one.
@@ -2033,7 +2059,7 @@ const HOLD_TO_SWITCH_MS = 500;
                                       // The <None> marker: sent as None, on purpose (the ∅ button on the open card).
                                       else if (v === NONE_VALUE) args.push({ key, name, text: 'None', tone: 'set', unit });
                                       // null is how a step dropped before None defaults were left out holds one: shown as None, not "null".
-                                      else if (v !== undefined && v !== '' && v !== null) args.push({ key, name, text: shown(v, pData), tone: typeof v === 'string' && v.startsWith('#') ? 'var' : 'set', unit });
+                                      else if (v !== undefined && v !== '' && v !== null) args.push({ key, name, text: shown(v, pData), tone: typeof v === 'string' && v.startsWith('#') ? 'var' : 'set', unit, reused: typeof v === 'string' && savedBefore.includes(v.slice(1).trim()) && v.startsWith('#') });
                                       else if (pData?.default !== undefined && pData.default !== '' && pData.default !== null) args.push({ key, name, text: shown(pData.default, pData), tone: 'default', unit });
                                       // A blank text argument with no default is the empty string (T9), not a gap.
                                       else if (pData?.required && isTextType(pData)) args.push({ key, name, text: '""', tone: 'empty', unit });
@@ -2119,12 +2145,15 @@ const HOLD_TO_SWITCH_MS = 500;
                                               key={a.key}
                                               type="button"
                                               onClick={(e) => { e.stopPropagation(); editParam(block.id, listId, a.key); }}
-                                              title={`${a.name} = ${a.text}${a.unit ? ` ${a.unit}` : ''}${a.tone === 'default' ? ' (default)' : a.tone === 'missing' ? ' (required, not set)' : ''}. Click to edit.`}
+                                              title={`${a.name} = ${a.text}${a.unit ? ` ${a.unit}` : ''}${a.tone === 'default' ? ' (default)' : a.tone === 'missing' ? ' (required, not set)' : a.reused ? ', saved by an earlier step' : a.tone === 'var' ? ', filled in when it runs' : ''}. Click to edit.`}
                                               className="inline-flex items-baseline min-w-0 max-w-full rounded px-0.5 -mx-0.5 font-mono text-[12px] hover:bg-gray-100 dark:hover:bg-white/10"
                                             >
                                               <span className="shrink-0 text-gray-500 dark:text-gray-400">{a.name}</span>
                                               <span className="shrink-0 text-gray-400 dark:text-gray-500">=</span>
-                                              <span className={`truncate max-w-[14rem] ${toneClass[a.tone]}`}>{a.text}</span>
+                                              <span className={`truncate max-w-[14rem] ${toneClass[a.tone]}`}>
+                                                {a.reused && <CornerLeftUp className="inline w-2.5 h-2.5 mr-0.5 text-gray-500 dark:text-gray-400" aria-label="from an earlier step" />}
+                                                {a.text}
+                                              </span>
                                               {a.unit && <span className="shrink-0 ml-0.5 text-gray-400 dark:text-gray-500">{a.unit}</span>}
                                             </button>
                                           ))}
@@ -2658,7 +2687,7 @@ const HOLD_TO_SWITCH_MS = 500;
                                       {usesOutputPanel && (
                                         <div className="p-2 border border-gray-200 dark:border-white/10 rounded-lg bg-white dark:bg-[#1a1a1a]">
                                           <div className="flex items-baseline gap-2 px-1 pb-1.5">
-                                            <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Outputs</span>
+                                            <span className="text-[10px] text-gray-500 font-bold">Outputs</span>
                                             <span className="text-[10px] text-gray-400 dark:text-gray-500">
                                               returns <span className="font-mono">{block.schema?.return_type}</span> — name a field to keep it; leave the rest blank
                                             </span>
@@ -2675,14 +2704,14 @@ const HOLD_TO_SWITCH_MS = 500;
                                                   {leaf.numeric ? (
                                                     <span
                                                       title="A number — this one can be used as an optimization objective."
-                                                      className="ml-1 px-1 rounded bg-gray-100 dark:bg-white/10 text-gray-900 dark:text-white dark:bg-white/10 dark:text-white text-[9px] font-bold uppercase cursor-help"
+                                                      className="ml-1 px-1 rounded bg-gray-100 dark:bg-white/10 text-gray-900 dark:text-white dark:bg-white/10 dark:text-white text-[10px] font-semibold cursor-help"
                                                     >
                                                       {leaf.type}
                                                     </span>
                                                   ) : (
                                                     <span
                                                       title={`${leaf.type} — can be saved as a variable for later steps, but can't be an optimization objective.`}
-                                                      className="ml-1 px-1 rounded bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-500 text-[9px] font-bold uppercase cursor-help"
+                                                      className="ml-1 px-1 rounded bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-500 text-[10px] font-semibold cursor-help"
                                                     >
                                                       {leaf.type}
                                                     </span>
@@ -2855,8 +2884,8 @@ const HOLD_TO_SWITCH_MS = 500;
                                     onClick={() => { if (reuseMode !== mode) toggleReuseMode(); }}
                                     title={mode === 'copy'
                                       ? 'Copy: the workflow\'s steps are inlined here and become yours to edit. Later changes to the saved workflow do not affect this one.'
-                                      : 'Link: keeps one reference that resolves when the run starts. Editing the saved workflow WILL change this workflow too.'}
-                                    className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                                      : 'Link: one step that runs the saved workflow, at the version it has now until you update the link.'}
+                                    className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-semibold transition-colors ${
                                       reuseMode === mode
                                         ? (mode === 'copy'
                                             ? 'bg-gray-100 text-gray-700 dark:bg-white/10 dark:text-gray-200'
@@ -2865,16 +2894,26 @@ const HOLD_TO_SWITCH_MS = 500;
                                     }`}
                                   >
                                     {mode === 'copy' ? <Copy className="w-3 h-3" /> : <Link2 className="w-3 h-3" />}
-                                    {mode}
+                                    {mode === 'copy' ? 'Copy' : 'Link'}
                                   </button>
                                 ))}
                               </div>
                               {/* One short line; the full explanation is each button's tooltip. */}
                               <p className="text-[10px] leading-tight text-gray-400 dark:text-gray-500 mt-1 px-0.5">
-                                {reuseMode === 'copy' ? 'A copy, yours to edit.' : 'Follows edits to the original.'}
+                                {reuseMode === 'copy' ? 'A copy, yours to edit.' : 'Keeps its version until you update it.'}
                               </p>
                             </div>
-                            {runnable.map(name => chip(LIBRARY_INSTRUMENT, name,
+                            {runnable.map(name => usersOfCurrent?.has(name) ? (
+                              <div
+                                key={`loop-${name}`}
+                                title={`${name} uses ${currentWorkflowName}, so adding it here would make a loop`}
+                                className="flex items-center gap-2 rounded-lg border border-dashed px-2.5 py-1.5 text-xs cursor-not-allowed border-gray-300 text-gray-400 dark:border-white/10 dark:text-gray-500"
+                              >
+                                <Repeat className="w-3.5 h-3.5 shrink-0" />
+                                <span className="min-w-0 flex-1 truncate">{name}</span>
+                                <span className="shrink-0 text-[10px]">uses this</span>
+                              </div>
+                            ) : chip(LIBRARY_INSTRUMENT, name,
                               { icon: WorkflowIcon, accent: 'text-gray-700 dark:text-gray-200', label: name },
                               library[name]?.description || name))}
                             {workflowNames.length === 0 && (
@@ -2988,7 +3027,7 @@ const HOLD_TO_SWITCH_MS = 500;
                           : `bg-white dark:bg-[#1a1a1a] text-gray-600 dark:text-gray-300 ${isDragging ? 'border-dashed border-accent-tint' : 'border-gray-200 dark:border-white/10 hover:border-gray-300 dark:hover:border-white/20'}`
                         }`}
                       >
-                        <span className="font-bold uppercase tracking-wide text-[11px]">{phase.name}</span>
+                        <span className="font-bold text-[12px]">{phase.name}</span>
                         <span className={`hidden @xl:inline text-[11px] whitespace-nowrap ${on ? 'opacity-70' : 'text-gray-400 dark:text-gray-500'}`}>{phase.short}</span>
                         <span className={`inline-grid place-items-center min-w-[1.25rem] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums ${on ? 'bg-white dark:bg-white/10' : 'bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400'}`}>{n}</span>
                       </button>

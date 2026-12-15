@@ -16,6 +16,7 @@ import React from 'react';
 import { AlertTriangle, ChevronRight, Link2, Pin, RefreshCw } from 'lucide-react';
 
 import type { LinkMapData, LinkNode, UserNode } from './workflowLinks';
+import { ioLine } from './WorkflowIO';
 
 /** A workflow picked on the map, with the links followed to reach it (down), or none (up). */
 export type LinkMapPick =
@@ -26,6 +27,9 @@ type Props = {
   data: LinkMapData;
   /** What to call the workflow in the middle when it has no name yet. */
   selfLabel?: string;
+  /** Say what the workflow in the middle takes and saves too. Off for the canvas, whose own steps
+   *  the edge is not sent (only its links). */
+  selfIO?: boolean;
   onPick?: (pick: LinkMapPick) => void;
 };
 
@@ -56,8 +60,15 @@ function LinkChip({ mode, version }: { mode?: string; version?: number | null })
     : <Chip title={`Pinned to v${version}: runs this version until the link is updated`}><Pin className="w-2.5 h-2.5" />v{version}</Chip>;
 }
 
-function NodeCard({ name, onClick, chips, muted }: {
+/** What it takes and what it saves: `volume → rinsed`. */
+function IOLine({ text }: { text: string }) {
+  if (!text) return null;
+  return <span title={text} className="block truncate text-left font-mono text-[11px] text-gray-500 dark:text-gray-400">{text}</span>;
+}
+
+function NodeCard({ name, onClick, chips, muted, io }: {
   name: string;
+  io?: string;
   onClick?: () => void;
   chips: React.ReactNode;
   muted?: boolean;
@@ -66,7 +77,10 @@ function NodeCard({ name, onClick, chips, muted }: {
     <>
       <Link2 className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
       {/* As written: a name a person chose. */}
-      <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-gray-800 dark:text-gray-100">{name}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-left text-xs font-medium text-gray-800 dark:text-gray-100">{name}</span>
+        <IOLine text={io || ''} />
+      </span>
       {chips}
       {onClick && <ChevronRight className="w-3.5 h-3.5 shrink-0 text-gray-300 dark:text-gray-600 group-hover/node:text-accent-fg" />}
     </>
@@ -101,6 +115,7 @@ function DownTree({ nodes, path, onPick }: {
             <NodeCard
               name={node.name}
               muted={dead}
+              io={ioLine(node)}
               onClick={!dead && onPick ? () => onPick({ direction: 'down', path: here }) : undefined}
               chips={<>
                 {(node.count ?? 1) > 1 && <Chip title={`Linked by ${node.count} steps`}>×{node.count}</Chip>}
@@ -152,7 +167,7 @@ function UpTree({ nodes, onPick }: { nodes: UserNode[]; onPick?: (pick: LinkMapP
   );
 }
 
-export function LinkMap({ data, selfLabel, onPick }: Props) {
+export function LinkMap({ data, selfLabel, selfIO, onPick }: Props) {
   const hasUp = data.used_by.length > 0;
   const hasDown = data.uses.length > 0;
 
@@ -166,7 +181,7 @@ export function LinkMap({ data, selfLabel, onPick }: Props) {
 
   // Each half is named on the branch that joins it to the workflow in the middle, so the word sits
   // where the eye already is and the line is not broken by a heading.
-  const caption = `ml-3 pl-3 border-l ${RAIL} py-1 text-[9px] font-bold text-gray-400 uppercase tracking-widest`;
+  const caption = `ml-3 pl-3 border-l ${RAIL} py-1 text-[11px] text-gray-400`;
 
   return (
     <div>
@@ -179,7 +194,10 @@ export function LinkMap({ data, selfLabel, onPick }: Props) {
 
       <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-accent-tint bg-accent-soft text-accent-fg">
         <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-xs font-bold">{data.name || selfLabel || 'This workflow'}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs font-bold">{data.name || selfLabel || 'This workflow'}</span>
+          {selfIO && <IOLine text={ioLine(data)} />}
+        </span>
         {data.version ? <span className="text-[10px] font-semibold opacity-80">v{data.version}</span> : null}
       </div>
 

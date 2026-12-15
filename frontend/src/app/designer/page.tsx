@@ -27,7 +27,7 @@ import {
   notify,
   promptDialog, useDocumentTheme, FLOW_CONTROL_PALETTE, runtimeVarNames, mainOnlyLink,
   blankChoiceOf, isTextType } from '@ivoryos/shared-ui';
-import { isNumericType, containerProblem, WorkflowPeek, LinkNotice, countLinked, describeUsers, type LinkUser } from '@ivoryos/shared-ui';
+import { isNumericType, containerProblem, WorkflowPeek, LinkNotice, countLinked, loopPath, describeUsers, type LinkUser } from '@ivoryos/shared-ui';
 
 export default function DesignerPage() {
   // The deck as /api/status describes it (or the copy cached for when the edge is offline).
@@ -101,6 +101,8 @@ export default function DesignerPage() {
     useCanvasLinks(currentWorkflowName, [prepSequence, sequence, cleanupSequence], linksRevision, savedNames);
   const loadLinks = useMemo(() => linksLoader(loadCanvasLinks), [loadCanvasLinks]);
   const [isLinksOpen, setIsLinksOpen] = useState(false);
+  // Workflows that use this one: bringing one in would make a loop, so the toolbox does not offer it.
+  const usersOfCurrent = useMemo(() => new Set((linkMap?.users || []).map(user => user.name)), [linkMap]);
   const linkedTotal = linkMap ? countLinked(linkMap.uses) + linkMap.users.length : 0;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -544,7 +546,7 @@ export default function DesignerPage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       // As Run sends them: a linked workflow is its main steps only (shared-ui mainOnlyLink).
-      body: JSON.stringify({ prep: (body.prep || []).map(mainOnlyLink), sequence: (body.script || []).map(mainOnlyLink), cleanup: (body.cleanup || []).map(mainOnlyLink) })
+      body: JSON.stringify({ canvas: currentWorkflowName || undefined, prep: (body.prep || []).map(mainOnlyLink), sequence: (body.script || []).map(mainOnlyLink), cleanup: (body.cleanup || []).map(mainOnlyLink) })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Could not expand this sequence.');
@@ -622,6 +624,14 @@ export default function DesignerPage() {
   // Async because every rejection now surfaces as a modal the user has to acknowledge —
   // previously these were alert() calls, which this webview silently swallows.
   const validateSequence = async () => {
+    // Said before Configure opens, not after its table is filled in; the edge refuses the run too.
+    const loop = linkMap?.changes.find(change => change.kind === 'loop');
+    if (loop) {
+      await notify(`${loopPath(loop).join(' › ')}\n\nTake the ${loop.via[0] || loop.name} step out to run this workflow.`,
+        { title: 'These links form a loop', tone: 'error' });
+      return false;
+    }
+
     const allBlocks = [...prepSequence, ...sequence, ...cleanupSequence];
 
     const emptyHashLocation = findEmptyHashName(allBlocks);
@@ -703,6 +713,8 @@ export default function DesignerPage() {
       // 1. Submit Sequence to Edge Queue
       const payload = {
         name: await buildRunName(`${currentWorkflowName || 'Designer'} Run`, '', API_BASE),
+        // Whose steps these are, so a link leading back to it is refused as a loop.
+        canvas: currentWorkflowName || undefined,
         // workflow_name lets the edge time runs of a saved workflow (runtime.py).
         parameters: { type: 'Sequence', ...(unmodifiedSavedWorkflowName() ? { workflow_name: unmodifiedSavedWorkflowName() } : {}) },
         prep: prepSequence.filter(b => !b.isHidden).map(blockToPayload),
@@ -793,11 +805,11 @@ export default function DesignerPage() {
                       size={Math.max(currentWorkflowName.length, 13)}
                       className="field-sizing-content min-w-0 max-w-full text-sm font-bold tracking-wider text-gray-600 dark:text-gray-300 bg-transparent border-none focus:outline-none focus:ring-0 p-0"
                     />
-                    {isUnsaved && <span className="px-1.5 py-0.5 rounded-full bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400 text-[10px] font-bold uppercase tracking-wider">Unsaved</span>}
+                    {isUnsaved && <span className="px-1.5 py-0.5 rounded-full bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400 text-[10px] font-bold ">Unsaved</span>}
                     {isOffline && (
-                      <span className="flex items-center space-x-1 px-1.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400 text-[10px] font-bold uppercase tracking-wider border border-purple-200 dark:border-purple-500/30">
+                      <span className="flex items-center space-x-1 px-1.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400 text-[10px] font-bold border border-purple-200 dark:border-purple-500/30">
                         <AlertTriangle className="w-3 h-3" />
-                        <span>Offline Mode</span>
+                        <span>Offline</span>
                       </span>
                     )}
                   </div>
@@ -917,6 +929,8 @@ export default function DesignerPage() {
               <LinkNotice changes={linkChanges} onView={() => setIsLinksOpen(true)} onDismiss={dismissLinkChanges} />
             </>}
             loadLinks={loadLinks}
+            linkNodes={linkMap?.uses}
+            usersOfCurrent={usersOfCurrent}
             workflowVersions={workflowVersions}
             onEditWorkflow={openWorkflowInDesigner}
             currentWorkflowName={currentWorkflowName}

@@ -1562,10 +1562,13 @@ def _holds_reference(value) -> bool:
     return False
 
 
-def prepare_run(parameters: dict, prep: list, sequence: list, cleanup: list):
+def prepare_run(parameters: dict, prep: list, sequence: list, cleanup: list, canvas: str = None):
     """What a run will execute: links expanded, the deck version stamped, references checked.
     Returns (parameters, steps). Shared by start_run and by editing a queued run, so a run changed
-    while it waits is checked exactly as a new one. Raises WorkflowError for what cannot run."""
+    while it waits is checked exactly as a new one. Raises WorkflowError for what cannot run.
+
+    `canvas` names the workflow these steps are, so that a link leading back to it is refused as
+    the loop it is (expand_workflow_blocks)."""
     # Every link followed while flattening is recorded and persisted onto the run, so a finished
     # run can state exactly which body of each subworkflow it executed. Without this, editing a
     # linked workflow silently made past runs unreproducible with nothing in the record to show it.
@@ -1576,9 +1579,9 @@ def prepare_run(parameters: dict, prep: list, sequence: list, cleanup: list):
     if deck.current_version() is not None:
         parameters["deck_version"] = deck.current_version()
 
-    prep = expand_workflow_blocks(prep, WORKFLOWS_DIR, "prep", resolved=resolved_links)
-    sequence = expand_workflow_blocks(sequence, WORKFLOWS_DIR, "main", resolved=resolved_links)
-    cleanup = expand_workflow_blocks(cleanup, WORKFLOWS_DIR, "cleanup", resolved=resolved_links)
+    prep = expand_workflow_blocks(prep, WORKFLOWS_DIR, "prep", resolved=resolved_links, canvas=canvas)
+    sequence = expand_workflow_blocks(sequence, WORKFLOWS_DIR, "main", resolved=resolved_links, canvas=canvas)
+    cleanup = expand_workflow_blocks(cleanup, WORKFLOWS_DIR, "cleanup", resolved=resolved_links, canvas=canvas)
 
     if parameters.get("type") == "Optimization":
         # Constraints the optimizer cannot keep are refused here, in the words the Optimize page
@@ -1595,7 +1598,7 @@ def prepare_run(parameters: dict, prep: list, sequence: list, cleanup: list):
         # The sequence_template is already inside parameters, but it's not expanded!
         if "sequence_template" in parameters:
             parameters["sequence_template"] = expand_workflow_blocks(
-                parameters["sequence_template"], WORKFLOWS_DIR, resolved=resolved_links
+                parameters["sequence_template"], WORKFLOWS_DIR, resolved=resolved_links, canvas=canvas
             )
 
         if resolved_links:
@@ -1628,7 +1631,7 @@ def prepare_run(parameters: dict, prep: list, sequence: list, cleanup: list):
     return parameters, prep + sequence + cleanup
 
 
-async def start_run(name: str, parameters: dict, prep: list, sequence: list, cleanup: list) -> int:
+async def start_run(name: str, parameters: dict, prep: list, sequence: list, cleanup: list, canvas: str = None) -> int:
     """Expand a run's links and hand it to the queue. The single entry point for starting a run.
 
     Deliberately not inlined in the HTTP route any more: a run can now arrive two ways — from a
@@ -1640,7 +1643,7 @@ async def start_run(name: str, parameters: dict, prep: list, sequence: list, cle
 
     Returns the new run's id; raises WorkflowError for an unresolvable link.
     """
-    parameters, steps = prepare_run(parameters, prep, sequence, cleanup)
+    parameters, steps = prepare_run(parameters, prep, sequence, cleanup, canvas=canvas)
     return await queue_manager.submit_sequence(name, steps, parameters)
 
 
@@ -1654,6 +1657,7 @@ async def create_run(req: Request):
             data.get("prep", []),
             data.get("sequence", []),
             data.get("cleanup", []),
+            canvas=data.get("canvas") or None,
         )
         return {"status": "started", "run_id": run_id}
     except WorkflowError as e:
@@ -1704,6 +1708,7 @@ async def create_run_group(req: Request):
         try:
             parameters, steps = prepare_run(
                 dict(stage.get("parameters") or {}), stage.get("prep") or [], stage.get("sequence") or [], stage.get("cleanup") or [],
+                canvas=stage.get("canvas") or None,
             )
         except Exception as e:
             return JSONResponse(status_code=400, content={"error": f"{label}: {e}", "stage": index})
@@ -2319,7 +2324,7 @@ def list_workflows():
 
         # Who each workflow reaches and what has changed under it, in one walk for the listing.
         try:
-            overview = wf.link_overview(WORKFLOWS_DIR, bodies)
+            overview = wf.link_overview(WORKFLOWS_DIR, bodies, leaves_of=_return_leaves)
         except Exception as e:
             print(f"Could not read the workflow links: {e}")
             overview = {}
@@ -2331,6 +2336,8 @@ def list_workflows():
             # below stays the direct ones), and the workflows it uses that have changed.
             summary["used_by"] = (overview.get(name) or {}).get("users", [])
             summary["link_changes"] = (overview.get(name) or {}).get("changes", [])
+            # What a step linking it fills in, and what it saves, through its own links too.
+            summary["io"] = (overview.get(name) or {}).get("io")
             # Computed from the already-loaded bodies rather than re-reading every file per
             # workflow — this is O(n^2) over a lab's workflow library either way, but n is small
             # and one pass of disk reads keeps it cheap.
@@ -2385,9 +2392,10 @@ async def expand_workflow_preview(req: Request):
 
     resolved = []
     try:
-        prep = expand_workflow_blocks(data.get("prep", []), WORKFLOWS_DIR, "prep", resolved=resolved)
-        main = expand_workflow_blocks(data.get("sequence", []), WORKFLOWS_DIR, "main", resolved=resolved)
-        cleanup = expand_workflow_blocks(data.get("cleanup", []), WORKFLOWS_DIR, "cleanup", resolved=resolved)
+        canvas = data.get("canvas") or None
+        prep = expand_workflow_blocks(data.get("prep", []), WORKFLOWS_DIR, "prep", resolved=resolved, canvas=canvas)
+        main = expand_workflow_blocks(data.get("sequence", []), WORKFLOWS_DIR, "main", resolved=resolved, canvas=canvas)
+        cleanup = expand_workflow_blocks(data.get("cleanup", []), WORKFLOWS_DIR, "cleanup", resolved=resolved, canvas=canvas)
     except WorkflowError as e:
         return _workflow_error(e)
     except Exception as e:
@@ -2415,6 +2423,12 @@ async def expand_workflow_preview(req: Request):
     }
 
 
+def _return_leaves(instrument, method):
+    """A method's `return_paths` on this deck, for the types of what a workflow saves."""
+    entry = (getattr(app.state, "instrument_schemas", {}).get(instrument) or {}).get(method)
+    return entry.get("return_paths") if isinstance(entry, dict) else None
+
+
 def _link_map(name=None, body=None, version=None):
     """`wf.link_map`, with each workflow on it marked when it no longer runs on this deck."""
     schemas = getattr(app.state, "instrument_schemas", {})
@@ -2435,7 +2449,8 @@ def _link_map(name=None, body=None, version=None):
             return {}
         return {"runs": verdict.get("status") != "broken"}
 
-    return wf.link_map(WORKFLOWS_DIR, name, body=body, version=version, describe=describe)
+    return wf.link_map(
+        WORKFLOWS_DIR, name, body=body, version=version, describe=describe, leaves_of=_return_leaves)
 
 
 @app.post("/api/workflow-links")
@@ -2584,8 +2599,8 @@ async def save_workflow(name: str, req: Request):
         if cycle and not force:
             return _workflow_error(
                 WorkflowError(
-                    "Linked workflows would form a cycle: " + " -> ".join(cycle)
-                    + ". A workflow cannot use itself, directly or indirectly."
+                    "Linked workflows would form a loop: " + " -> ".join(cycle)
+                    + ". A workflow cannot use itself, directly or through another."
                 ),
                 forceable="cycle",
             )

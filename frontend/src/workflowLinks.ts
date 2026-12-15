@@ -113,7 +113,8 @@ export function useCanvasLinks(
   const owner = name || '';
   const changes: LinkChange[] = useMemo(() => {
     const closed = new Set(seen[owner] || []);
-    return (map?.changes || []).filter(change => !closed.has(linkChangeKey(change)));
+    // A loop is never closed: it is not news, it is why the workflow will not run.
+    return (map?.changes || []).filter(change => change.kind === 'loop' || !closed.has(linkChangeKey(change)));
   }, [map, seen, owner]);
 
   const dismiss = useCallback(() => {

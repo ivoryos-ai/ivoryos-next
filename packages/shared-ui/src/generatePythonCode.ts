@@ -80,6 +80,11 @@ export function generatePythonCode(
     return `"${escaped}"`;
   };
 
+  // What a saved workflow saves, through the workflows it links too.
+  const outputsOf = (name: string, seen: string[] = []): { path: string; type: string; numeric: boolean }[] => (
+    seen.includes(name) ? [] : workflowOutputs(opts.workflows?.[name],
+      (instrument, method) => (instrument === LIBRARY_INSTRUMENT ? outputsOf(method, [...seen, name]) : [])));
+
   // `a, b = name(x=...)`: the names this step saves the workflow's outputs under.
   function linkCall(block: SequenceBlock): string {
     const name = String(block.method || '');
@@ -90,7 +95,7 @@ export function generatePythonCode(
       .join(', ');
     const outputs = Array.isArray((block.schema as any)?.return_paths)
       ? linkOutputBindings(block).map(b => b.var)
-      : workflowOutputs(opts.workflows?.[name], () => []).map(o => o.path);
+      : outputsOf(name).map(o => o.path);
     return `${outputs.length ? `${outputs.join(', ')} = ` : ''}${fn}(${args})`;
   }
 
@@ -109,8 +114,8 @@ export function generatePythonCode(
       return fn;
     }
     const steps = toSequenceBlocks(body.script || body.sequence, opts.instruments || {});
-    const params = Object.keys(scanDynamicParams(body));
-    const outputs = workflowOutputs(body, () => []).map(o => o.path);
+    const params = Object.keys(scanDynamicParams(body, linked => outputsOf(linked).map(o => o.path)));
+    const outputs = outputsOf(name).map(o => o.path);
     const doc = `${name}${body.version ? ` (v${body.version})` : ''}, from the Library.`.replace(/"/g, "'");
     let def = `def ${fn}(${params.join(', ')}):\n    """${doc}"""\n`;
     def += genFunctionBody(steps);
