@@ -5,6 +5,7 @@ import { canvasHasUnsavedWork, canvasWorkflowName, handOffToDesigner } from '@/d
 import { useState, useEffect } from 'react';
 import { Download, Search, Clock, Filter, ArrowUpDown, AlertTriangle, Trash2, Link2, X, Tag, Plus, Eye } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
+import { HoverTip, useHoverTip } from '@/components/HoverTip';
 import { workflowSignature, toSequenceBlocks, confirmDialog, notify, runtimeSummary, formatDuration, type WorkflowRuntime, useDocumentTheme, WorkflowPeek, linkChangeText, viaText, type LinkUser, type LinkChange, type WorkflowPeekTarget } from '@ivoryos/shared-ui';
 import { fetchSavedWorkflow, fetchWorkflowLinks, fetchWorkflowVersions } from '@/workflowLinks';
 
@@ -59,11 +60,13 @@ function LinkLine({ names, tone, lead, tooltipTitle, onOpen }: {
   onOpen?: () => void;
 }) {
   const isWarn = tone === 'warn';
+  const tip = useHoverTip();
   return (
     <div
+      {...tip.handlers}
       onClick={onOpen}
       role={onOpen ? 'button' : undefined}
-      className={`group/links relative mt-2 flex items-center gap-1.5 text-[11px] ${onOpen ? 'cursor-pointer hover:text-gray-800 dark:hover:text-gray-200 ' : ''}${
+      className={`mt-2 flex items-center gap-1.5 text-[11px] ${onOpen ? 'cursor-pointer hover:text-gray-800 dark:hover:text-gray-200 ' : ''}${
         isWarn
           ? 'mt-3 rounded-lg px-2 py-1.5 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/40'
           : 'text-gray-500 dark:text-gray-400'
@@ -76,14 +79,13 @@ function LinkLine({ names, tone, lead, tooltipTitle, onOpen }: {
       <span className="min-w-0 flex-1 truncate">
         {lead} <strong>{names.length === 1 ? names[0] : `${names.length} workflows`}</strong>
       </span>
-      {/* Above rather than below: these sit low on the card, and a tooltip opening downward fell
-          outside it and got clipped by the grid. */}
-      <div className="hidden group-hover/links:block absolute left-0 bottom-full mb-1.5 z-50 w-max max-w-[240px] p-2.5 rounded-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900 text-[11px] shadow-xl pointer-events-none">
+      {/* Drawn over the page (HoverTip), so neither the grid nor the top of the list cuts it off. */}
+      <HoverTip anchor={tip.anchor} maxWidth={240}>
         <p className="font-semibold mb-1 opacity-70">{tooltipTitle}</p>
         <ul className="space-y-0.5">
           {names.map(n => <li key={n} className="break-words">{n}</li>)}
         </ul>
-      </div>
+      </HoverTip>
     </div>
   );
 }
@@ -103,14 +105,15 @@ function LinkLine({ names, tone, lead, tooltipTitle, onOpen }: {
  */
 function IncompatibleLine({ compatibility }: { compatibility: NonNullable<WorkflowItem['compatibility']> }) {
   const { error_count: count, errors } = compatibility;
+  const tip = useHoverTip();
   return (
-    <div className="group/compat relative mt-3 flex items-center gap-1.5 text-[11px] rounded-lg px-2 py-1.5 text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40">
+    <div {...tip.handlers} className="mt-3 flex items-center gap-1.5 text-[11px] rounded-lg px-2 py-1.5 text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40">
       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
       <span className="min-w-0 flex-1 truncate">
         Won&apos;t run on this deck — <strong>{count === 1 ? '1 problem' : `${count} problems`}</strong>
         {compatibility.deck_version ? <span className="opacity-70"> · written for deck v{compatibility.deck_version}</span> : null}
       </span>
-      <div className="hidden group-hover/compat:block absolute left-0 bottom-full mb-1.5 z-50 w-max max-w-[300px] p-2.5 rounded-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900 text-[11px] shadow-xl pointer-events-none">
+      <HoverTip anchor={tip.anchor} maxWidth={300}>
         <p className="font-semibold mb-1 opacity-70">Checked against the connected instruments:</p>
         <ul className="space-y-1">
           {errors.map((e: { where?: string; message: string }, i: number) => (
@@ -123,7 +126,7 @@ function IncompatibleLine({ compatibility }: { compatibility: NonNullable<Workfl
             <li className="opacity-60">…and {count - errors.length} more. Open it in the Designer to see every step.</li>
           )}
         </ul>
-      </div>
+      </HoverTip>
     </div>
   );
 }
@@ -148,15 +151,17 @@ function UsedByTag({ users, onOpen }: { users: LinkUser[]; onOpen: () => void })
   const shown = [...users.filter(u => u.direct), ...users.filter(u => !u.direct)].slice(0, TOOLTIP_NAMES);
   const shownDirect = shown.filter(u => u.direct);
   const shownIndirect = shown.filter(u => !u.direct);
+  const tip = useHoverTip();
   return (
     <button
+      {...tip.handlers}
       type="button"
       onClick={onOpen}
-      className="group/usedby relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-800/40 dark:text-emerald-400 dark:hover:bg-emerald-900/40"
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-800/40 dark:text-emerald-400 dark:hover:bg-emerald-900/40"
     >
       <Link2 className="w-3 h-3" />
       used by {users.length === 1 ? users[0].name : `${users.length}`}
-      <span className="hidden group-hover/usedby:block absolute left-0 bottom-full mb-1.5 z-50 w-max max-w-[260px] p-2.5 rounded-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900 text-[11px] font-normal text-left shadow-xl pointer-events-none">
+      <HoverTip anchor={tip.anchor} maxWidth={260}>
         {shownDirect.length > 0 && (
           <>
             <span className="block font-semibold mb-1 opacity-70">Links it:</span>
@@ -172,7 +177,7 @@ function UsedByTag({ users, onOpen }: { users: LinkUser[]; onOpen: () => void })
           </>
         )}
         {users.length > shown.length && <span className="block mt-1 opacity-60">and {users.length - shown.length} more</span>}
-      </span>
+      </HoverTip>
     </button>
   );
 }
@@ -185,17 +190,19 @@ function ChangedTag({ changes, onOpen }: { changes: LinkChange[]; onOpen: () => 
   const loop = changes.some(c => c.kind === 'loop');
   const bad = loop || changes.some(c => c.kind === 'missing');
   const shown = changes.slice(0, TOOLTIP_NAMES);
+  const tip = useHoverTip();
   return (
     <button
+      {...tip.handlers}
       type="button"
       onClick={onOpen}
-      className={`group/changed relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${bad
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${bad
         ? 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100 dark:bg-red-900/20 dark:border-red-800/40 dark:text-red-300'
         : 'bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100 dark:bg-amber-500/20 dark:border-amber-700/40 dark:text-amber-300'}`}
     >
       <AlertTriangle className="w-3 h-3" />
       {loop ? 'loop, will not run' : changes.length === 1 ? `${changes[0].name} ${changes[0].kind === 'missing' ? 'missing' : 'changed'}` : `${changes.length} linked changed`}
-      <span className="hidden group-hover/changed:block absolute left-0 bottom-full mb-1.5 z-50 w-max max-w-[280px] p-2.5 rounded-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900 text-[11px] font-normal text-left shadow-xl pointer-events-none">
+      <HoverTip anchor={tip.anchor} maxWidth={280}>
         {shown.map((c, i) => (
           <span key={i} className="block break-words">
             <span className="font-semibold">{c.name}</span> {linkChangeText(c)}
@@ -203,7 +210,7 @@ function ChangedTag({ changes, onOpen }: { changes: LinkChange[]; onOpen: () => 
           </span>
         ))}
         {changes.length > shown.length && <span className="block mt-1 opacity-60">and {changes.length - shown.length} more</span>}
-      </span>
+      </HoverTip>
     </button>
   );
 }
