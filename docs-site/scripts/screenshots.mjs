@@ -315,7 +315,7 @@ const scenes = {
     const card = libraryCard(SUZUKI);
     await shot('library', [
       { at: card.locator('[title="Edit tags"]'), title: 'Tags', text: 'Add any number. Chips above the list filter by them.', side: 'right', align: 'center' },
-      { at: card.locator('[title="Version history"]'), title: 'Version history', text: 'Every save is kept. Open any of them in the Designer.', side: 'below', align: 'start' },
+      { at: card.getByRole('button', { name: 'Preview' }), title: 'Preview', text: 'Its steps, the workflows it is linked with, and every version.', side: 'below', align: 'start' },
       { at: card.getByRole('button', { name: 'Load to Designer' }), title: 'Load to Designer', text: 'Puts the workflow on the canvas to edit or run.', side: 'right', align: 'start' },
       { at: 'label[title^="List workflows that won"]', title: 'Working first', text: 'Workflows this deck can no longer run go last, with a badge.', side: 'below', align: 'end' },
     ]);
@@ -601,15 +601,17 @@ const scenes = {
     const anyway = page.getByRole('button', { name: 'Save anyway' });
     if (await anyway.isVisible().catch(() => false)) await anyway.click();
     await go('/library');
-    await libraryCard(SUZUKI).locator('[title="Version history"]').click();
+    // Versions are on the History tab of the card's Preview, a drawer on the right.
+    await libraryCard(SUZUKI).getByRole('button', { name: 'Preview' }).click();
+    await page.getByRole('button', { name: 'History', exact: true }).click();
     await settle(900);
-    const versions = page.getByRole('button', { name: 'Open' });
-    // Each version is one row of the dialog: the Open button's parent.
+    const versions = page.getByRole('button', { name: 'Open', exact: true });
+    // Each version is one row of the list: the Open button's parent.
     const row = (open) => open.locator('xpath=..');
     await shot('library-versions', [
-      { at: row(versions.first()), title: 'Current', text: 'What **Load to Designer** opens.', side: 'right', align: 'end', dy: -14, pad: 4 },
-      { at: row(versions.last()), title: 'An older version', text: '**Open** it, then save to make it the newest.', side: 'right', align: 'start', dy: 14, pad: 4 },
-    ], { keep: versions.first().locator('xpath=ancestor::div[contains(@class,"rounded")][last()]') });
+      { at: row(versions.first()), title: 'Newest', text: 'What **Load to Designer** opens.', side: 'left', align: 'end', dy: -14, pad: 4 },
+      { at: row(versions.last()), title: 'An older version', text: '**Open** it, then save to make it the newest.', side: 'left', align: 'start', dy: 14, pad: 4 },
+    ], { keep: page.locator('aside').last() });
     // Put the first version back as the newest, so later scenes meet the workflow as it was.
     await versions.last().click();
     await page.waitForURL(/\/designer/);

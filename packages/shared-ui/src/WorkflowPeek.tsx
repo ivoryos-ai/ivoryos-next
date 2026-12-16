@@ -14,6 +14,10 @@
  * plain row that could not be opened, so seeing what workflow 3 really runs meant opening each
  * workflow in turn (issue 112). The Links tab draws the whole chain around the workflow shown,
  * what uses it above and what it uses below, and every workflow on it opens here too.
+ *
+ * It is also the Library's preview (issue 113): the card keeps only what helps pick a workflow, and
+ * the details are here. A host that can read a workflow's versions gets a History tab: when it was
+ * made and last saved, and every version, each one openable.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -47,7 +51,17 @@ export type WorkflowPeekTarget = {
   canvas?: boolean;
 };
 
-type View = 'steps' | 'links';
+/** One saved version, as the edge lists them (`GET /api/workflows/{name}/versions`, newest first). */
+export type WorkflowVersionEntry = {
+  version: number;
+  /** When it was saved, in milliseconds. */
+  updated_at: number;
+  note?: string;
+  author?: string;
+  steps: number;
+};
+
+type View = 'steps' | 'links' | 'history';
 
 type Props = {
   target: WorkflowPeekTarget | null;
@@ -66,7 +80,8 @@ type Props = {
   /** Opens the linked workflow itself for editing. Host-provided: only the page knows how to
    *  deal with whatever is currently unsaved on the canvas. */
   onEdit?: () => void;
-  /** The same, for a workflow reached by moving along the chain. */
+  /** The same, for a workflow reached by moving along the chain, and for a version opened from
+   *  History (any workflow, the target included). */
   onEditOther?: (name: string, version?: number) => void;
   /** Where Edit goes, for the button's text. Cloud edits in Edge Sequence, not the Designer. */
   editLabel?: string;
@@ -82,6 +97,8 @@ type Props = {
   loadWorkflow?: (name: string, version?: number) => Promise<SavedWorkflowBody>;
   /** Reads the chain around a workflow (workflowLinks.ts). Without it there is no Links tab. */
   loadLinks?: (target: WorkflowPeekTarget) => Promise<LinkMapData>;
+  /** Reads a workflow's saved versions, newest first. Without it there is no History tab. */
+  loadVersions?: (name: string) => Promise<WorkflowVersionEntry[]>;
   /** Where the drawer was opened from, as the first step of the way back: the workflow on the canvas. */
   origin?: string;
   /** Which tab to open on. */
@@ -134,9 +151,77 @@ const crumbFromNode = (node: LinkNode): WorkflowPeekTarget => ({
 
 type Loaded<T> = { key: string; value?: T; error?: string };
 
+const savedAt = (ms: number) => (ms ? new Date(ms).toLocaleString() : 'unknown time');
+
+/**
+ * When a workflow was first and last saved, and every version, newest first. The dates used to be
+ * on every Library card, which is the wrong place for something hardly anyone needs at a glance; the
+ * Library sorts by them still.
+ */
+function VersionHistory({ versions, pinned, onOpen, editLabel }: {
+  versions: WorkflowVersionEntry[];
+  pinned?: number;
+  onOpen?: (version: number, newest: boolean) => void;
+  editLabel?: string;
+}) {
+  const newest = versions[0];
+  const first = versions[versions.length - 1];
+  return (
+    <>
+      <dl className="mb-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
+        <dt className="text-gray-400">First saved</dt>
+        <dd className="text-gray-700 dark:text-gray-200">{savedAt(first.updated_at)}</dd>
+        <dt className="text-gray-400">Last saved</dt>
+        <dd className="text-gray-700 dark:text-gray-200">
+          {savedAt(newest.updated_at)}
+          <span className="text-gray-400"> · {versions.length === 1 ? '1 version' : `${versions.length} versions`}</span>
+        </dd>
+      </dl>
+      <ul className="space-y-1.5">
+        {versions.map(v => {
+          const isNewest = v.version === newest.version;
+          return (
+            <li key={v.version} className="flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg bg-gray-50 dark:bg-white/[0.03] border border-gray-100 dark:border-white/5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-gray-800 dark:text-gray-100">v{v.version}</span>
+                  {isNewest && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 dark:bg-white/10 dark:text-gray-300">newest</span>
+                  )}
+                  {pinned === v.version && !isNewest && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-amber-50 border-amber-300 text-amber-700 dark:bg-amber-500/20 dark:border-amber-700/40 dark:text-amber-300">this link runs it</span>
+                  )}
+                  <span className="text-[11px] text-gray-400">{v.steps === 1 ? '1 step' : `${v.steps} steps`}</span>
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 break-words">
+                  {savedAt(v.updated_at)}
+                  {v.author ? ` · ${v.author}` : ''}
+                  {v.note ? ` · ${v.note}` : ''}
+                </p>
+              </div>
+              {onOpen && (
+                <button
+                  type="button"
+                  onClick={() => onOpen(v.version, isNewest)}
+                  title={isNewest
+                    ? `Opens v${v.version} in ${editLabel || 'the Designer'}`
+                    : `Opens v${v.version} in ${editLabel || 'the Designer'}. Nothing is rolled back until it is saved, which makes it the newest.`}
+                  className="shrink-0 px-3 py-1.5 text-xs font-medium rounded-lg bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 dark:bg-white/5 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/10"
+                >
+                  Open
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 export function WorkflowPeek({
   target, body, isLoading, error, latestVersion, onClose, onDetach, onUpdate, onEdit, onEditOther,
-  editLabel, note, mainOnly, loadWorkflow, loadLinks, origin, view: openOn, revision,
+  editLabel, note, mainOnly, loadWorkflow, loadLinks, loadVersions, origin, view: openOn, revision,
 }: Props) {
   // The way here: the target first, then each workflow stepped into. `past` is the ways left
   // behind by a jump to a workflow that is not below the one shown (one that uses it).
@@ -145,19 +230,20 @@ export function WorkflowPeek({
   const [view, setView] = useState<View>('steps');
   const [bodies, setBodies] = useState<Loaded<SavedWorkflowBody>>({ key: '' });
   const [links, setLinks] = useState<Loaded<LinkMapData>>({ key: '' });
+  const [versions, setVersions] = useState<Loaded<WorkflowVersionEntry[]>>({ key: '' });
 
   const targetKey = target ? keyOf(target) : '';
   useEffect(() => {
     setTrail(target ? [target] : []);
     setPast([]);
-    setView(target?.canvas || openOn === 'links' ? 'links' : 'steps');
+    setView(target?.canvas || openOn === 'links' ? 'links' : openOn === 'history' && loadVersions ? 'history' : 'steps');
     // Opened again on the same link is the same place; a new target starts over.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetKey, openOn]);
 
   // The latest of each loader, so a host passing a new function each render reads nothing twice.
-  const loaders = useRef({ loadWorkflow, loadLinks });
-  loaders.current = { loadWorkflow, loadLinks };
+  const loaders = useRef({ loadWorkflow, loadLinks, loadVersions });
+  loaders.current = { loadWorkflow, loadLinks, loadVersions };
 
   const current = trail[trail.length - 1] ?? target;
   const currentKey = current ? keyOf(current) : '';
@@ -193,6 +279,21 @@ export function WorkflowPeek({
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentKey, canMap, revision]);
+
+  // Versions belong to the workflow, not to the version shown, so they are keyed by name. Read only
+  // once the tab is opened: most previews are opened for the steps.
+  const canHistory = !!loadVersions;
+  const historyKey = current && !isCanvas ? `${current.name}#${revision ?? ''}` : '';
+  useEffect(() => {
+    if (!historyKey || !current || !canHistory || view !== 'history') return;
+    let live = true;
+    setVersions(prev => (prev.key === historyKey ? prev : { key: historyKey }));
+    loaders.current.loadVersions!(current.name)
+      .then(value => { if (live) setVersions({ key: historyKey, value }); })
+      .catch(e => { if (live) setVersions({ key: historyKey, error: `Could not read the versions of '${current.name}' (${e?.message || e}).` }); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyKey, canHistory, view]);
 
   useEffect(() => {
     if (!target) return;
@@ -236,7 +337,9 @@ export function WorkflowPeek({
   const outputsOfLink = (block: any) =>
     (linkNodeOf(map?.uses, String(block.action || block.method || ''), block.ref)?.outputs || []).map(o => o.path);
   const linkedCount = map ? countLinked(map.uses) + map.users.length : 0;
-  const showTabs = canMap && !isCanvas;
+  const tabs: View[] = isCanvas ? [] : ['steps', ...(canMap ? ['links' as View] : []), ...(canHistory ? ['history' as View] : [])];
+  const showTabs = tabs.length > 1;
+  const shownVersions = versions.key === historyKey ? versions : null;
   // Shown as a link of something (a step on the canvas, a node on Cloud, a step of the workflow
   // above), or as a saved workflow opened on its own (from the Library, or one that uses another).
   const asLink = trail.length > 1 || (atTarget && (!!origin || hostHasBody));
@@ -351,12 +454,12 @@ export function WorkflowPeek({
 
           {showTabs && (
             <div className="mt-3 -mb-3.5 flex gap-4 text-xs font-semibold">
-              {(['steps', 'links'] as View[]).map(tab => (
+              {tabs.map(tab => (
                 <button key={tab} type="button" onClick={() => setView(tab)}
                   className={`pb-2 border-b-2 transition-colors ${view === tab
                     ? 'border-accent text-accent-fg'
                     : 'border-transparent text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>
-                  {tab === 'steps' ? 'Steps' : 'Links'}
+                  {tab === 'steps' ? 'Steps' : tab === 'links' ? 'Links' : 'History'}
                   {tab === 'links' && linkedCount > 0 && (
                     <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-gray-100 dark:bg-white/10 text-[10px] text-gray-500 dark:text-gray-400">{linkedCount}</span>
                   )}
@@ -370,7 +473,27 @@ export function WorkflowPeek({
         </header>
 
         <div className="flex-1 overflow-y-auto px-4 py-3">
-          {view === 'links' || isCanvas ? (
+          {view === 'history' && !isCanvas ? (
+            <>
+              {!shownVersions?.value && !shownVersions?.error && <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>}
+              {shownVersions?.error && (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-500/30">
+                  <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                  <p className="text-xs text-red-600 dark:text-red-300 break-words">{shownVersions.error}</p>
+                </div>
+              )}
+              {shownVersions?.value?.length === 0 && <p className="text-sm text-gray-400 py-8 text-center">No history recorded yet.</p>}
+              {!!shownVersions?.value?.length && (
+                <VersionHistory
+                  versions={shownVersions.value}
+                  // The version a link runs, worth pointing out only when it is not the newest.
+                  pinned={asLink && !tracksLatest ? current.version : undefined}
+                  onOpen={onEditOther ? (version, newest) => onEditOther(current.name, newest ? undefined : version) : undefined}
+                  editLabel={editLabel}
+                />
+              )}
+            </>
+          ) : view === 'links' || isCanvas ? (
             <>
               {!map && !links.error && <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>}
               {links.key === loadKey && links.error && (

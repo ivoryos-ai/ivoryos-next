@@ -571,9 +571,18 @@ touching any of this:
     draws the chain around the workflow shown (`LinkMap.tsx`: what uses it above, what it uses
     below, each opening that workflow). The Designer's header has a links button for the canvas's
     own chain (shown once it links something or is linked); the Library opens the same drawer from
-    a card's "used by" tag, its "Links to" line, and a preview button. The drawer reads nested
+    a card's "used by" tag, its "Links to" line, and its **Preview** button. The drawer reads nested
     bodies and maps itself (`loadWorkflow`, `loadLinks`); Detach and Update stay on the canvas's
     own step, since a link further down belongs to the workflow above it.
+  - **The drawer is the Library's preview** (issue 113): a card shows only what helps pick a
+    workflow (name, description, tags, whether it runs here, how long it takes), with Preview and
+    Load to Designer; the details are in the drawer. Its **History** tab (`loadVersions`, given by
+    the Library only; `VersionHistory` in `WorkflowPeek.tsx`) shows when the workflow shown was
+    first and last saved and every version, each opened in the Designer through `onEditOther`,
+    and marks the version a link runs when it is not the newest. The cards no longer show created
+    and modified dates, and the separate version-history dialog is gone; the list still sorts by
+    both dates. Preview is labelled only when its card has room (a `@container` on the button
+    row): on a narrow card the label cut "Load to Designer" down to "Lo…".
   - **A change to something a workflow uses is said, never applied** (`changes`, `LinkNotice`):
     `behind` (a pinned link has a newer saved version; the pin keeps what runs), `followed` (a
     link following the newest took a change saved after its user was) and `missing`. Said in the

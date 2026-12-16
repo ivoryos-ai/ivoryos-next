@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { API_BASE } from '@/config';
 import {
   LIBRARY_INSTRUMENT, linkChangeKey, toSavedBlocks,
-  type LinkChange, type LinkMapData, type SequenceBlock, type WorkflowPeekTarget,
+  type LinkChange, type LinkMapData, type SequenceBlock, type WorkflowPeekTarget, type WorkflowVersionEntry,
 } from '@ivoryos/shared-ui';
 
 /**
@@ -33,6 +33,14 @@ export async function fetchSavedWorkflow(name: string, version?: number) {
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   return data;
+}
+
+/** Every saved version of a workflow, newest first (the drawer's History tab). */
+export async function fetchWorkflowVersions(name: string): Promise<WorkflowVersionEntry[]> {
+  const res = await fetch(`${API_BASE}/api/workflows/${encodeURIComponent(name)}/versions`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+  return data.versions || [];
 }
 
 /** The steps that are links, which is all the chain depends on. */

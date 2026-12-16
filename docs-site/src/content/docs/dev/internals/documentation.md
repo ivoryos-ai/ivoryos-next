@@ -62,8 +62,8 @@ A scene is a state plus its notes:
 
 ```js
 await shot('library', [
-  { at: card.locator('[title="Version history"]'), title: 'Version history',
-    text: 'Every save is kept. Open any of them in the Designer.', side: 'below', align: 'start' },
+  { at: card.getByRole('button', { name: 'Preview' }), title: 'Preview',
+    text: 'Its steps, the workflows it is linked with, and every version.', side: 'below', align: 'start' },
 ]);
 ```
 

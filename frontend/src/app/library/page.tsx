@@ -3,10 +3,10 @@ import { API_BASE, withBase } from '@/config';
 import { canvasHasUnsavedWork, canvasWorkflowName, handOffToDesigner } from '@/designerHandoff';
 
 import { useState, useEffect } from 'react';
-import { Book, Download, Search, Calendar, Clock, Filter, ArrowUpDown, AlertTriangle, Trash2, Link2, History, X, Tag, Plus, Eye } from 'lucide-react';
+import { Download, Search, Clock, Filter, ArrowUpDown, AlertTriangle, Trash2, Link2, X, Tag, Plus, Eye } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
-import { workflowSignature, toSequenceBlocks, confirmDialog, notify, besideDock, runtimeSummary, formatDuration, type WorkflowRuntime, useDocumentTheme, WorkflowPeek, linkChangeText, viaText, type LinkUser, type LinkChange, type WorkflowPeekTarget } from '@ivoryos/shared-ui';
-import { fetchSavedWorkflow, fetchWorkflowLinks } from '@/workflowLinks';
+import { workflowSignature, toSequenceBlocks, confirmDialog, notify, runtimeSummary, formatDuration, type WorkflowRuntime, useDocumentTheme, WorkflowPeek, linkChangeText, viaText, type LinkUser, type LinkChange, type WorkflowPeekTarget } from '@ivoryos/shared-ui';
+import { fetchSavedWorkflow, fetchWorkflowLinks, fetchWorkflowVersions } from '@/workflowLinks';
 
 type WorkflowItem = {
   name: string;
@@ -208,14 +208,6 @@ function ChangedTag({ changes, onOpen }: { changes: LinkChange[]; onOpen: () => 
   );
 }
 
-type VersionEntry = {
-  version: number;
-  updated_at: number;
-  note?: string;
-  author?: string;
-  steps: number;
-};
-
 export default function LibraryPage() {
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const theme = useDocumentTheme();
@@ -237,13 +229,12 @@ export default function LibraryPage() {
   const [tagEditor, setTagEditor] = useState<{ name: string; tags: string[] } | null>(null);
   const [tagDraft, setTagDraft] = useState('');
   const [savingTags, setSavingTags] = useState(false);
-  const [historyFor, setHistoryFor] = useState<string | null>(null);
-  // A workflow opened to read, in the drawer: its steps, or the chain of workflows it links and
-  // is linked by. Every workflow on that chain opens in the same drawer.
-  const [peek, setPeek] = useState<{ target: WorkflowPeekTarget; view: 'steps' | 'links' } | null>(null);
-  const openPeek = (workflow: WorkflowItem, view: 'steps' | 'links') =>
+  // A workflow opened to read, in the drawer: its steps, the chain of workflows it links and is
+  // linked by, or its versions. Every workflow on that chain opens in the same drawer. This is the
+  // card's Preview too (issue 113): the details live here, so the card shows only what helps pick.
+  const [peek, setPeek] = useState<{ target: WorkflowPeekTarget; view: 'steps' | 'links' | 'history' } | null>(null);
+  const openPeek = (workflow: WorkflowItem, view: 'steps' | 'links' | 'history') =>
     setPeek({ target: { name: workflow.name, version: workflow.version }, view });
-  const [versions, setVersions] = useState<VersionEntry[] | null>(null);
 
   useEffect(() => {
 
@@ -390,18 +381,6 @@ export default function LibraryPage() {
       fetchWorkflows();
     } catch (e: any) {
       await notify(e.message, { title: 'Could not delete', tone: 'error' });
-    }
-  };
-
-  const fetchVersions = async (name: string) => {
-    setHistoryFor(name);
-    setVersions(null);
-    try {
-      const res = await fetch(`${API_BASE}/api/workflows/${name}/versions`);
-      const data = await res.json();
-      setVersions(data.versions || []);
-    } catch (e) {
-      setVersions([]);
     }
   };
 
@@ -668,32 +647,21 @@ export default function LibraryPage() {
                           </button>
                         </div>
                     </div>
-                    <div className="mt-4 space-y-2">
-                        <div className="flex items-center space-x-2 text-[10px] text-gray-500 uppercase font-bold tracking-wider">
-                            <Calendar className="w-3.5 h-3.5" />
-                            <span>Created: {workflow.created_at ? new Date(workflow.created_at).toLocaleDateString() : 'N/A'}</span>
-                        </div>
-                        <div className="flex items-center space-x-2 text-[10px] text-gray-500 uppercase font-bold tracking-wider">
-                            <Clock className="w-3.5 h-3.5" />
-                            <span>Modified: {workflow.updated_at ? new Date(workflow.updated_at).toLocaleString() : 'N/A'}</span>
-                        </div>
-                    </div>
-                    <div className="mt-6 flex items-center gap-2">
-                        <button
-                            onClick={() => fetchVersions(workflow.name)}
-                            title="Version history"
-                            className="flex items-center justify-center gap-2 shrink-0 px-3 py-2 bg-gray-50 hover:bg-gray-100 dark:bg-white/5 dark:hover:bg-white/10 text-gray-600 dark:text-gray-300 rounded-lg transition-colors text-sm font-medium"
-                        >
-                            {/* Icon-only: at three-column widths the label was costing enough
-                                room to truncate the primary action next to it. */}
-                            <History className="w-4 h-4" />
-                        </button>
+                    {/* No dates here (issue 113): hardly anyone needs them at a glance, and they
+                        took two lines of every card. The list still sorts by them, and Preview's
+                        History tab shows them with every version. */}
+                    {/* A container, so Preview is labelled only when the card has room for both
+                        labels (about 17rem): on a narrow card the label cost the primary action
+                        beside it its own, which read "Lo…". */}
+                    <div className="@container mt-5 flex items-center gap-2">
                         <button
                             onClick={() => openPeek(workflow, 'steps')}
-                            title="Preview: its steps and the workflows it is linked with"
+                            aria-label="Preview"
+                            title="Preview: its steps, the workflows it is linked with, and its versions"
                             className="flex items-center justify-center gap-2 shrink-0 px-3 py-2 bg-gray-50 hover:bg-gray-100 dark:bg-white/5 dark:hover:bg-white/10 text-gray-600 dark:text-gray-300 rounded-lg transition-colors text-sm font-medium"
                         >
-                            <Eye className="w-4 h-4" />
+                            <Eye className="w-4 h-4 shrink-0" />
+                            <span className="hidden @min-[17rem]:inline">Preview</span>
                         </button>
                         {/* flex-1 + min-w-0 so the primary action absorbs the remaining width and
                             truncates instead of overflowing the card at three-column widths. */}
@@ -717,6 +685,7 @@ export default function LibraryPage() {
         view={peek?.view}
         loadWorkflow={fetchSavedWorkflow}
         loadLinks={target => fetchWorkflowLinks(target.name, target.mode === 'latest' ? undefined : target.version)}
+        loadVersions={fetchWorkflowVersions}
         revision={workflows.map(w => `${w.name}@${w.version}`).join('|')}
         onEdit={peek ? () => { const { name } = peek.target; setPeek(null); requestLoad(name); } : undefined}
         onEditOther={(name, version) => {
@@ -851,51 +820,6 @@ export default function LibraryPage() {
         </div>
         );
       })()}
-
-      {historyFor && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" style={besideDock} onClick={() => setHistoryFor(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg max-h-[80vh] flex flex-col bg-white dark:bg-[#111] rounded-2xl shadow-2xl border border-gray-200 dark:border-white/10">
-            <header className="shrink-0 px-5 py-4 border-b border-gray-200 dark:border-white/10 flex items-start justify-between">
-              <div className="min-w-0">
-                <h2 className="text-base font-bold text-gray-900 dark:text-white break-words">{historyFor}</h2>
-                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  Every save is kept. Opening an older version does not roll anything back on its own —
-                  saving from the Designer is what creates the next version.
-                </p>
-              </div>
-              <button onClick={() => setHistoryFor(null)} className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/10 shrink-0 ml-4">
-                <X className="w-4 h-4" />
-              </button>
-            </header>
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2">
-              {versions === null && <p className="text-sm text-gray-400 py-6 text-center">Loading...</p>}
-              {versions?.length === 0 && <p className="text-sm text-gray-400 py-6 text-center">No history recorded yet.</p>}
-              {versions?.map((v, i) => (
-                <div key={v.version} className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-gray-50 dark:bg-white/[0.03] border border-gray-200/70 dark:border-white/5">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-gray-800 dark:text-gray-100">v{v.version}</span>
-                      {i === 0 && <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gray-100 dark:bg-white/10 text-gray-900 dark:text-white dark:bg-white/10 dark:text-white">Current</span>}
-                      <span className="text-[11px] text-gray-400">{v.steps} steps</span>
-                    </div>
-                    <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 truncate">
-                      {v.updated_at ? new Date(v.updated_at).toLocaleString() : 'unknown time'}
-                      {v.author ? ` \u00b7 ${v.author}` : ''}
-                      {v.note ? ` \u00b7 ${v.note}` : ''}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => requestLoad(historyFor, v.version)}
-                    className="shrink-0 px-3 py-1.5 text-xs font-medium rounded-lg bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 dark:bg-white/5 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/10"
-                  >
-                    Open
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

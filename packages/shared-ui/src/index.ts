@@ -16,7 +16,7 @@ export type { ReturnBindingRef, OutputTemplateStep } from './returnValues';
 export { WorkflowMap } from './WorkflowMap';
 export { WorkflowPeek } from './WorkflowPeek';
 export { WorkflowDiff } from './WorkflowDiff';
-export type { WorkflowPeekTarget } from './WorkflowPeek';
+export type { WorkflowPeekTarget, WorkflowVersionEntry } from './WorkflowPeek';
 export { LinkMap } from './LinkMap';
 export { WorkflowIOPanel, Reference, ioLine, referenceName } from './WorkflowIO';
 export type { LinkMapPick } from './LinkMap';
