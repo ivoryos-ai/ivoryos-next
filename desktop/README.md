@@ -163,6 +163,17 @@ its conventions (minimize to the Dock; closing already leaves the app running). 
 with `IVORYOS_SMOKE_TRAY=1` checks minimize stays in the taskbar (and hides when chosen) and close
 really hides.
 
+## Downloads
+
+A file saved from any page the app shows (a run's Data or Log CSV, a workflow's Python or JSON, a
+Cloud result, a plugin's export) is followed by a small card in the bottom right corner: "Saved",
+the file's name, **Open file** and **Show in Finder**. It goes after 8 seconds unless the pointer is
+on it. `src/downloads.js` listens to the one session every page shares, so no page had to change;
+the save dialog is still the system's. The card is a view of its own over the window
+(`downloadCard.html`, drawn by `downloadCardPreload.js`), since the launcher page is underneath an
+open deck. Open file is offered only for files that open in a viewer or an editor; a `.py` is only
+shown in its folder, because opening one runs it on Windows.
+
 ## Updates
 
 `src/updater.js`, from the GitHub releases CI publishes. electron-updater checks shortly after
