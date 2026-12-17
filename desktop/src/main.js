@@ -45,6 +45,7 @@ const { parseInstallLink } = require('./installLink');
 const { OriginOwners } = require('./originOwners');
 const { looksClassic } = require('./classicScript');
 const { repairWindowsPath } = require('./windowsPath');
+const { DownloadCard } = require('./downloads');
 const os = require('node:os');
 const crypto = require('node:crypto');
 
@@ -96,6 +97,7 @@ let catalog = null; // the Automation Hub, read from its database (hubCatalog.js
 let originOwners = null; // which deck each edge address last belonged to (originOwners.js)
 let git = null;
 let updates = null;
+let downloadCard = null; // "Saved", with Open file and Show in Finder (downloads.js)
 let runtimePromise = null;
 let runtimeStatus = { state: 'idle', message: '' };
 let quitting = false;
@@ -421,6 +423,7 @@ function showLauncher() {
         for (const view of edgeTabs.values()) view.webContents.close();
         edgeTabs.clear();
         activeTab = null;
+        if (downloadCard) downloadCard.closed();
     });
     return launcherWindow;
 }
@@ -442,6 +445,7 @@ function layoutTabs() {
             launcherWindow.contentView.removeChildView(view);
         }
     }
+    if (downloadCard) downloadCard.layout(); // above the tab just laid out
 }
 
 function showTab(id) {
@@ -1560,6 +1564,9 @@ app.whenReady().then(async () => {
         canInstall: process.platform !== 'darwin' || !app.isPackaged || app.isInApplicationsFolder(),
     });
     updates.on('changed', () => broadcast('launcher:changed'));
+
+    downloadCard = new DownloadCard({ WebContentsView, ipcMain, shell }, () => launcherWindow);
+    downloadCard.watch(session.defaultSession);
 
     registerIpc();
     buildMenu();
