@@ -11,7 +11,8 @@
  */
 
 import type { SequenceBlock } from './WorkflowEditor';
-import { flowControlSchema, fromLegacyBuiltIn, isSetVariable, setVariableReads } from './flowControl';
+import { flowControlSchema, fromLegacyBuiltIn, isFlowControlInstrument, isSetVariable, setVariableReads } from './flowControl';
+import { fromLegacySteps, isLegacyStep } from './legacyWorkflow';
 
 export const LIBRARY_INSTRUMENT = 'Library Workflows';
 
@@ -64,7 +65,9 @@ export function toSequenceBlock(saved: SavedBlock, instruments: any = {}): Seque
     method,
     schema: lookupSchema(instruments, instrument, method),
     params: saved.args || saved.params || {},
-    returnVar: saved.return || saved.returnVar || '',
+    // Text, always: every reader splits it on commas. The original IvoryOS saved a list here, and
+    // one reaching the Designer stopped the whole page drawing.
+    returnVar: returnText(saved.return || saved.returnVar),
     // Per-field pointers into a structured return value. Absent on anything saved before
     // pointers existed, where the flat `return` list maps onto the result positionally instead.
     ...(saved.return_bindings || saved.returnBindings
@@ -103,21 +106,29 @@ export function groupBounds(blocks: SequenceBlock[]): Map<number, { id: string; 
   return bounds;
 }
 
+/** A step's saved names as the comma-separated text the editor keeps, whatever shape they came in. */
+export function returnText(value: unknown): string {
+  if (Array.isArray(value)) return value.map(name => String(name ?? '').trim()).filter(Boolean).join(', ');
+  return typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
+}
+
 export function toSequenceBlocks(saved: SavedBlock[] | undefined, instruments: any = {}): SequenceBlock[] {
-  const blocks = (saved || []).map(b => toSequenceBlock(b, instruments));
+  // Steps of the original IvoryOS's (repeat loops, reused workflows, ...) become this version's.
+  const steps: SavedBlock[] = (saved || []).some(isLegacyStep) ? fromLegacySteps(saved) : (saved || []);
+  const blocks = steps.map(b => toSequenceBlock(b, instruments));
 
   // Adopt the older `copied_from` shape: a run of consecutive blocks naming the same source was a
   // group before groups had their own identity, so give each such run one.
   let index = 0;
   while (index < blocks.length) {
-    const legacy = (saved || [])[index]?.copied_from || (saved || [])[index]?.copiedFrom;
+    const legacy = steps[index]?.copied_from || steps[index]?.copiedFrom;
     if (!legacy || blocks[index].group) { index += 1; continue; }
     let end = index;
     const same = (other: any) => other
       && other.name === legacy.name && other.version === legacy.version;
     while (end + 1 < blocks.length
            && !blocks[end + 1].group
-           && same((saved || [])[end + 1]?.copied_from || (saved || [])[end + 1]?.copiedFrom)) {
+           && same(steps[end + 1]?.copied_from || steps[end + 1]?.copiedFrom)) {
       end += 1;
     }
     const id = newGroupId();

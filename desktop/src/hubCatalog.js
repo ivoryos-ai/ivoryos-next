@@ -208,37 +208,104 @@ const SET_VARIABLE_TYPES = ['auto', 'str', 'int', 'float', 'bool'];
 /** A value that is one `#name` and nothing else (shared-ui flowControl.ts `wholeReference`). */
 const isWholeReference = (value) => /^\s*#\s*[A-Za-z_]\w*\s*$/.test(value);
 
-/** `#x + 5` -> `x + 5`, quoted text left alone (shared-ui flowControl.ts `withoutReferenceMarks`). */
-function withoutReferenceMarks(expression) {
+/** The name of a value that is one `#name` and nothing else, or null. */
+const wholeReference = (value) => {
+    const m = typeof value === 'string' ? /^\s*#\s*([A-Za-z_]\w*)\s*$/.exec(value) : null;
+    return m ? m[1] : null;
+};
+
+/**
+ * `#x + 5` -> `x + 5`, quoted text left alone except inside an f-string's braces, with the names
+ * whose `#` was taken away (shared-ui flowControl.ts `referenceMarks`).
+ */
+function referenceMarks(expression) {
+    const names = [];
+    if (isWholeReference(expression)) return { text: expression, names };
     let out = '';
     let quote = null;
+    let fString = false;
+    let depth = 0;
     for (let i = 0; i < expression.length; i++) {
         const ch = expression[i];
-        if (quote) {
+        if (quote && depth === 0) {
             out += ch;
             if (ch === '\\' && i + 1 < expression.length) out += expression[++i];
-            else if (ch === quote) quote = null;
+            else if (fString && ch === '{') {
+                if (expression[i + 1] === '{') out += expression[++i];
+                else depth = 1;
+            } else if (ch === quote) { quote = null; fString = false; }
+            continue;
+        }
+        if (quote) {
+            if (ch === '{') depth += 1;
+            else if (ch === '}') depth -= 1;
         } else if (ch === '"' || ch === "'") {
             quote = ch;
+            const prefix = /(?:^|[^\w])([rRbBuUfF]{1,2})$/.exec(out);
+            fString = !!prefix && /f/i.test(prefix[1]);
             out += ch;
-        } else if (!(ch === '#' && /^\s*[A-Za-z_]/.test(expression.slice(i + 1)))) {
-            out += ch;
+            continue;
         }
+        if (ch === '#') {
+            const name = /^\s*([A-Za-z_]\w*)/.exec(expression.slice(i + 1));
+            if (name) {
+                if (!names.includes(name[1])) names.push(name[1]);
+                continue;
+            }
+        }
+        out += ch;
     }
-    return out;
+    return { text: out, names };
 }
+
+const withoutReferenceMarks = (expression) => referenceMarks(expression).text;
 
 const pythonText = (value) => (typeof value === 'boolean' ? (value ? 'True' : 'False') : value == null ? 'None' : String(value));
 
+const INPUT_TYPES = ['str', 'int', 'float', 'bool'];
+
+const LEGACY_BLOCKS = {
+    if: { if: 'If', else: 'Else', endif: 'End_If' },
+    while: { while: 'While', endwhile: 'End_While' },
+};
+
+/** An old If or While condition as Python (shared-ui flowControl.ts `legacyCondition`). */
+function legacyCondition(statement, method) {
+    const written = statement == null ? '' : pythonText(statement).trim();
+    if (!written) return { text: method === 'If' ? 'True' : 'False', names: [] };
+    const lone = wholeReference(written);
+    if (lone) return { text: lone, names: [lone] };
+    const marks = referenceMarks(written);
+    return { text: marks.text.trim(), names: marks.names };
+}
+
 /**
- * The original IvoryOS's `wait`, `pause`, `variable` and `math_variable` pseudo-instruments, as
- * Core's Flow Control steps. The same conversion as `fromLegacyBuiltIn` in shared-ui's
- * flowControl.ts (the Designer's JSON import), which this app cannot import; both are checked
- * against tests/fixtures/legacy_steps.json. The Hub converts none of these itself.
+ * The original IvoryOS's built-in pseudo-instruments (`wait`, `pause`, `input`, `comment`,
+ * `variable`, `math_variable`, `if`/`else`/`endif`, `while`/`endwhile`), as Core's Flow Control
+ * steps. The same conversion as `fromLegacyBuiltIn` in shared-ui's flowControl.ts (the Designer's
+ * JSON import), which this app cannot import; both are checked against
+ * tests/fixtures/legacy_steps.json. The Hub converts none of these itself.
  */
 function builtInStep(b) {
     const instrument = String((b && b.instrument) || '');
+    const action = String((b && b.action) ?? '');
     const statement = b && b.args ? b.args.statement : undefined;
+    const block = LEGACY_BLOCKS[instrument] && LEGACY_BLOCKS[instrument][action];
+    if (block === 'If' || block === 'While') {
+        return { instrument: FLOW_CONTROL, action: block, args: { condition: legacyCondition(statement, block).text }, arg_types: { condition: 'str' } };
+    }
+    if (block) return { instrument: FLOW_CONTROL, action: block, args: {}, arg_types: {} };
+    if (instrument === 'comment' && action === 'comment') {
+        return { instrument: FLOW_CONTROL, action: 'Comment', args: { message: statement == null ? '' : String(statement) }, arg_types: { message: 'str' } };
+    }
+    if (instrument === 'input') {
+        const name = action.trim();
+        const declared = String((b.arg_types && b.arg_types.statement) || 'str');
+        const prompt = statement == null ? '' : String(statement);
+        return name
+            ? { instrument: FLOW_CONTROL, action: 'User_Input', args: { prompt, variable_name: name, input_type: INPUT_TYPES.includes(declared) ? declared : 'str' }, arg_types: { prompt: 'str', variable_name: 'str', input_type: 'str' } }
+            : { instrument: FLOW_CONTROL, action: 'User_Input', args: { prompt }, arg_types: { prompt: 'str' } };
+    }
     if (instrument === 'wait') {
         const seconds = Number(statement);
         return { instrument: FLOW_CONTROL, action: 'Sleep', args: { duration_seconds: Number.isFinite(seconds) ? seconds : statement }, arg_types: { duration_seconds: 'float' } };
@@ -269,10 +336,142 @@ function builtInStep(b) {
     };
 }
 
-function toEdgeBlocks(blocks) {
-    return (Array.isArray(blocks) ? blocks : []).map((b, i) => {
+/** The names an old step reads by name once converted, written with `#` (shared-ui `legacyNamesRead`). */
+function legacyNamesRead(b) {
+    const instrument = String((b && b.instrument) || '');
+    const block = LEGACY_BLOCKS[instrument] && LEGACY_BLOCKS[instrument][String((b && b.action) ?? '')];
+    if (block === 'If' || block === 'While') return legacyCondition(b.args && b.args.statement, block).names;
+    if (instrument !== 'variable' && instrument !== 'math_variable') return [];
+    const step = builtInStep(b);
+    if (!step || isWholeReference(step.args.value) || step.args.type === 'str') return [];
+    return referenceMarks(pythonText(b.args && b.args.statement)).names;
+}
+
+const LIBRARY = 'Library Workflows';
+
+/** The names old steps save, in order, a reused workflow's included (Classic's `saved_names`). */
+function legacySavedNames(steps) {
+    const names = [];
+    for (const step of Array.isArray(steps) ? steps : []) {
+        if (!step || typeof step !== 'object' || step.disabled === true) continue;
+        const found = Array.isArray(step.workflow)
+            ? legacyOutputs(step).map(([, outside]) => outside)
+            : (Array.isArray(step.return) ? step.return : [step.return]).map((n) => String(n ?? '').trim());
+        for (const name of found) if (name && !names.includes(name)) names.push(name);
+    }
+    return names;
+}
+
+/** `[name inside, name it is saved under]` for each value a reused workflow's step hands back. */
+function legacyOutputs(step) {
+    const inside = legacySavedNames(step.workflow);
+    const saved = step.return;
+    if (Array.isArray(saved) && saved.length === inside.length) {
+        return inside.map((name, i) => [name, String(saved[i] ?? '').trim() || name]);
+    }
+    if (typeof saved === 'string' && saved.trim() && inside.length === 1) return [[inside[0], saved.trim()]];
+    return inside.map((name) => [name, name]);
+}
+
+function repeatCount(statement) {
+    const ref = wholeReference(statement);
+    if (ref) return { text: ref, names: [ref] };
+    if (statement == null || String(statement).trim() === '') return { text: '1', names: [] };
+    const n = Number(statement);
+    return Number.isFinite(n) ? { text: String(Math.trunc(n)), names: [] } : { text: String(statement).trim(), names: [] };
+}
+
+/**
+ * Old steps as the edge saves them: one by one through `builtInStep`, and with the steps around
+ * them where one becomes several or a link (shared-ui legacyWorkflow.ts `fromLegacyWorkflow`, held
+ * to the same fixture): a repeat loop is a While loop with a counter of its own, a `#name` an
+ * expression reads by name that nothing earlier saved is read first by a Set variable step, a
+ * reused workflow's step is a link to the saved workflow of its name, a list `return` is pointers
+ * by position, and a disabled step is left out. `saved` is what earlier steps saved, `taken` every
+ * name the workflow uses.
+ */
+function convertLegacy(blocks, saved, taken) {
+    const out = [];
+    const loops = [];
+    const flow = (action, args, batch) => ({
+        instrument: FLOW_CONTROL, action, args,
+        arg_types: Object.fromEntries(Object.keys(args).map((key) => [key, 'str'])),
+        return: '', batch_action: batch,
+    });
+    const setVariable = (name, value, type, batch) => flow('Set_Variable', { variable_name: name, value, type }, batch);
+    const readFirst = (names, batch) => {
+        for (const name of names) {
+            if (saved.has(name)) continue;
+            out.push(setVariable(name, `#${name}`, 'auto', batch));
+            saved.add(name);
+        }
+    };
+    const fresh = (base) => {
+        let name = base;
+        for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
+        taken.add(name);
+        return name;
+    };
+
+    for (const b of Array.isArray(blocks) ? blocks : []) {
+        if (!b || typeof b !== 'object') continue;
+        if (b.disabled === true) continue;
+        const instrument = String(b.instrument || '');
+        const action = String(b.action ?? b.method ?? '');
+        const batch = !!(b.batch_action ?? b.isBatchAction);
+        if (instrument === 'repeat' && action === 'repeat') {
+            const count = repeatCount(b.args && b.args.statement);
+            readFirst(count.names, batch);
+            const counter = fresh('repeat_i');
+            out.push(setVariable(counter, '0', 'int', batch), flow('While', { condition: `${counter} < ${count.text}` }, batch));
+            saved.add(counter);
+            loops.push({ counter, batch });
+            continue;
+        }
+        if (instrument === 'repeat' && action === 'endrepeat') {
+            const loop = loops.pop();
+            if (loop) out.push(setVariable(loop.counter, `${loop.counter} + 1`, 'int', loop.batch), flow('End_While', {}, loop.batch));
+            continue;
+        }
+        if (instrument === 'workflows' && Array.isArray(b.workflow)) {
+            const outputs = legacyOutputs(b);
+            const renamed = outputs.filter(([inside, outside]) => inside !== outside).map(([path, v]) => ({ path, var: v }));
+            outputs.forEach(([, outside]) => saved.add(outside));
+            out.push({
+                instrument: LIBRARY, action, args: { ...(b.args || {}) }, arg_types: {},
+                return: '', ...(renamed.length ? { return_bindings: renamed } : {}),
+                ref: { name: action, mode: 'latest' }, batch_action: batch,
+            });
+            continue;
+        }
         const builtIn = builtInStep(b);
-        if (builtIn) return { id: i + 1, uuid: uuidOf(b), ...builtIn, return: '', batch_action: !!(b && b.batch_action) };
+        if (builtIn) {
+            readFirst(legacyNamesRead(b), batch);
+            out.push({ ...builtIn, return: '', batch_action: batch });
+            if (builtIn.args.variable_name) saved.add(String(builtIn.args.variable_name));
+            continue;
+        }
+        let converted = b;
+        if (Array.isArray(b.return)) {
+            const bindings = b.return.map((name, i) => ({ path: String(i), var: String(name ?? '').trim() })).filter((x) => x.var);
+            converted = { ...b, return: bindings.map((x) => x.var).join(', '), ...(bindings.length && !b.return_bindings ? { return_bindings: bindings } : {}) };
+        }
+        const bindings = converted.return_bindings || converted.returnBindings;
+        const names = Array.isArray(bindings) && bindings.length
+            ? bindings.map((x) => String((x && x.var) || '').trim())
+            : String(converted.return ?? converted.returnVar ?? '').split(',').map((n) => n.trim());
+        names.filter(Boolean).forEach((name) => saved.add(name));
+        out.push(converted);
+    }
+    for (const loop of loops.reverse()) {
+        out.push(setVariable(loop.counter, `${loop.counter} + 1`, 'int', loop.batch), flow('End_While', {}, loop.batch));
+    }
+    return out;
+}
+
+/** Converted steps in the shape the edge saves, numbered. */
+function toEdgeBlocks(blocks) {
+    return blocks.map((b, i) => {
         const instrument = String((b && b.instrument) || '');
         return {
             id: i + 1,
@@ -282,27 +481,39 @@ function toEdgeBlocks(blocks) {
             args: b && b.args && typeof b.args === 'object' ? b.args : (b && b.params && typeof b.params === 'object' ? b.params : {}),
             arg_types: b && b.arg_types && typeof b.arg_types === 'object' ? b.arg_types : {},
             return: String((b && (b.return ?? b.returnVar)) ?? ''),
+            ...(b && (b.return_bindings || b.returnBindings) ? { return_bindings: b.return_bindings || b.returnBindings } : {}),
+            ...(b && b.ref ? { ref: b.ref } : {}),
             batch_action: !!(b && (b.batch_action ?? b.isBatchAction)),
         };
     });
 }
 
-/** A template's stored workflow (legacy `script_dict`, or the edge's own shape) as the edge saves it. */
+/**
+ * A template's stored workflow (legacy `script_dict`, or the edge's own shape) as the edge saves it.
+ * A workflow it reuses is a link by name; the copy the template carries is not added to the deck.
+ */
 function toEdgeWorkflow(json, fallbackName) {
     const phases = (json && (json.script_dict || json)) || {};
+    const saved = new Set();
+    const taken = new Set(JSON.stringify(json ?? null).match(/[A-Za-z_]\w*/g) || []);
     return {
         name: String((json && json.name) || fallbackName || 'Hub template'),
         description: String((json && json.description) || ''),
-        prep: toEdgeBlocks(phases.prep),
-        script: toEdgeBlocks(phases.script ?? phases.sequence),
-        cleanup: toEdgeBlocks(phases.cleanup),
+        prep: toEdgeBlocks(convertLegacy(phases.prep, saved, taken)),
+        script: toEdgeBlocks(convertLegacy(phases.script ?? phases.sequence, saved, taken)),
+        cleanup: toEdgeBlocks(convertLegacy(phases.cleanup, saved, taken)),
     };
+}
+
+/** One list of old steps, converted (the fixture's `sequences`, shared-ui `fromLegacySteps`). */
+function fromLegacySteps(blocks) {
+    return convertLegacy(blocks, new Set(), new Set(JSON.stringify(blocks ?? null).match(/[A-Za-z_]\w*/g) || []));
 }
 
 function instrumentsUsed(workflow) {
     const seen = [];
     for (const block of [...workflow.prep, ...workflow.script, ...workflow.cleanup]) {
-        if (block.instrument && !isFlowControl(block.instrument) && !seen.includes(block.instrument)) seen.push(block.instrument);
+        if (block.instrument && !isFlowControl(block.instrument) && block.instrument !== LIBRARY && !seen.includes(block.instrument)) seen.push(block.instrument);
     }
     return seen;
 }
@@ -600,5 +811,5 @@ function PLUGIN_FIELDS_WITH_API(catalog) {
 module.exports = {
     HubCatalog, HubError, DECK_FORMAT,
     requirementFor, pinnedRequirements, argValue, parsePythonCommand, moduleToDeckEntry, pluginToDeckEntry, toEdgeWorkflow, instrumentsUsed, templateSummary,
-    builtInStep,
+    builtInStep, fromLegacySteps,
 };
