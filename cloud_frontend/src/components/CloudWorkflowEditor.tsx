@@ -561,7 +561,7 @@ const CustomCloudNode = ({ data, id, selected }: any) => {
                 <span className={fieldLabel}>save output as</span>
                 <div className="flex space-x-1 items-center flex-wrap gap-y-2">
                   {Array.from({ length: numReturns }).map((_, i) => {
-                    const parts = (block.returnVar || '').split(',').map((s: string) => s.trim());
+                    const parts = String(block.returnVar || '').split(',').map((s: string) => s.trim());
                     return (
                       <div key={i} className="flex items-center space-x-1">
                         {returnLabels[i] && <span className="text-[10px] text-gray-400 font-mono">{returnLabels[i]}:</span>}

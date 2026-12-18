@@ -2104,7 +2104,7 @@ const HOLD_TO_SWITCH_MS = 500;
                                       if (returnLeaves.length === 0 && !block.returnVar) return null;
                                       const leaves: ReturnLeaf[] = returnLeaves.length
                                         ? returnLeaves
-                                        : (block.returnVar || '').split(',').map((_, i) => ({ path: String(i), type: 'Any', numeric: false }));
+                                        : String(block.returnVar || '').split(',').map((_, i) => ({ path: String(i), type: 'Any', numeric: false }));
                                       return { leaves, names: leaves.map(l => savedAs(l, leaves)).filter(Boolean) };
                                     })();
                                     // Anything to edit opens: arguments, outputs, or only the name a result is saved under.
