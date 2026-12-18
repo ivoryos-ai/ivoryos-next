@@ -403,7 +403,7 @@ async def test_save_rejects_self_reference(api_workflows_dir):
         res = await ac.post("/api/workflows/wash", json=body(script=[link("wash")]))
 
     assert res.status_code == 400, res.text
-    assert "cycle" in res.json()["error"].lower()
+    assert "loop" in res.json()["error"].lower()
 
 
 @pytest.mark.asyncio

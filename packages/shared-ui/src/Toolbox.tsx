@@ -154,8 +154,8 @@ export function ToolboxGroupTitle({ children }: { children: React.ReactNode }) {
   return <h3 className="text-sm font-bold text-gray-800 dark:text-gray-200 truncate">{children}</h3>;
 }
 
-/** A small uppercase label inside a group ("Workflows"). */
-export const TOOLBOX_SUBLABEL = 'px-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500';
+/** A small label inside a group ("Workflows"). */
+export const TOOLBOX_SUBLABEL = 'px-1 pt-1 text-[10px] font-semibold text-gray-400 dark:text-gray-500';
 
 /**
  * One instrument's heading inside Instruments: its name in mono, its method count, foldable.

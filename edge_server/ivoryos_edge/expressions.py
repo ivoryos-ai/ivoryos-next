@@ -78,6 +78,26 @@ def strip_references(text: str) -> str:
     return "".join(out)
 
 
+# Quoted text (with its prefix), or a name that is neither an attribute nor a call.
+_TOKEN = re.compile(r"""(?P<quoted>[fFrRbBuU]{0,2}(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))"""
+                    r"""|(?<![\w.\x00])(?P<name>[A-Za-z_]\w*)(?!\w|\s*\()""")
+
+
+def rename_names(text: str, renames: Dict[str, str]) -> str:
+    """`text` with the variables it reads renamed, all at once (so two names can swap). Quoted text
+    is left as it is, except what an f-string reads inside its braces."""
+    def token(match):
+        quoted = match.group("quoted")
+        if quoted is None:
+            return renames.get(match.group("name"), match.group("name"))
+        prefix = quoted[:len(quoted) - len(quoted.lstrip("fFrRbBuU"))]
+        if "f" not in prefix.lower():
+            return quoted
+        return re.sub(r"\{[^{}]*\}", lambda m: _TOKEN.sub(token, m.group(0)), quoted)
+
+    return _TOKEN.sub(token, str(text))
+
+
 def _parse(text: str) -> ast.Expression:
     source = strip_references(str(text)).strip()
     if not source:

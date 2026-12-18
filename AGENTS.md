@@ -395,7 +395,9 @@ Two kinds, both shown in an iframe. **Python plugins** (`edge_server/ivoryos_edg
 
 ## 10a. Colour: Steel, and hues only for meanings
 
-The accent is **Steel**, a muted bluish grey, defined once in `packages/shared-ui/src/accent.css` (imported by both apps' `globals.css`, so never redefine `--accent-*` in an app). Use its Tailwind names, never literal colours: a primary button is `bg-accent hover:bg-accent-hover text-on-accent`; a selected page, tab, row or option is `bg-accent-soft text-accent-fg` (plus `border-accent-tint` on a bordered card); a secondary action is the soft fill with a tint border; focus is `focus:border-accent` / `focus:ring-accent/50`; native checkboxes and radios are `accent-accent`; progress bars, running dots and text links use it too. Cloud's `.btn-primary` and canvas handles follow the same tokens, and `desktop/src/status.html` (no Tailwind) copies the two values. The accent flips in dark mode (light steel with dark text), so anything drawn on it takes `text-on-accent`, never `text-white`. Tooltips stay ink (`bg-gray-900 text-white`, inverted in dark), and headings and body text stay grey. History: indigo/blue, then near-black ink (2026-09), then Steel (2026-10), chosen from a palette mock-up because ink read as plain; **do not reintroduce indigo or blue as a highlight**. Hues are kept for things that mean something: purple once-per-batch, green online / Run / success, amber warnings, red errors, emerald linked workflows, and the built-in step kinds (`Toolbox.tsx`: Wait teal, User input pink, If sky, While orange, Comment slate). A `#variable` is a grey token, not a colour. **A run's dot in a list of runs says by its shape whether the run is over** (`RunDot` in `frontend/src/app/data/page.tsx`: the Data list and the strip of a set's stages): a filled dot for a run that has ended (green, amber with issues, red, grey stopped) or that waits for a person (amber, pulsing), a turning accent ring while it runs, a still grey ring while it is queued. Running was a pulsing accent dot, and Steel at six pixels could not be told from the grey of a stopped or queued run. A run stopped at a failed step is `error` to the edge until someone decides; `status.awaiting_decision` is what makes its dot "waiting for you" rather than red. A Cloud canvas node at rest has a neutral grey border (the ink sweep once made it black) and a selected one the accent; otherwise its border colour is for status. Names (devices, instruments) are shown as written, never uppercased; uppercase is for kind labels such as SEQUENCE.
+The accent is **Steel**, a muted bluish grey, defined once in `packages/shared-ui/src/accent.css` (imported by both apps' `globals.css`, so never redefine `--accent-*` in an app). Use its Tailwind names, never literal colours: a primary button is `bg-accent hover:bg-accent-hover text-on-accent`; a selected page, tab, row or option is `bg-accent-soft text-accent-fg` (plus `border-accent-tint` on a bordered card); a secondary action is the soft fill with a tint border; focus is `focus:border-accent` / `focus:ring-accent/50`; native checkboxes and radios are `accent-accent`; progress bars, running dots and text links use it too. Cloud's `.btn-primary` and canvas handles follow the same tokens, and `desktop/src/status.html` (no Tailwind) copies the two values. The accent flips in dark mode (light steel with dark text), so anything drawn on it takes `text-on-accent`, never `text-white`. Tooltips stay ink (`bg-gray-900 text-white`, inverted in dark), and headings and body text stay grey. History: indigo/blue, then near-black ink (2026-09), then Steel (2026-10), chosen from a palette mock-up because ink read as plain; **do not reintroduce indigo or blue as a highlight**. Hues are kept for things that mean something: purple once-per-batch, green online / Run / success, amber warnings, red errors, emerald linked workflows, and the built-in step kinds (`Toolbox.tsx`: Wait teal, User input pink, If sky, While orange, Comment slate). A `#variable` is a grey token, not a colour. **A run's dot in a list of runs says by its shape whether the run is over** (`RunDot` in `frontend/src/app/data/page.tsx`: the Data list and the strip of a set's stages): a filled dot for a run that has ended (green, amber with issues, red, grey stopped) or that waits for a person (amber, pulsing), a turning accent ring while it runs, a still grey ring while it is queued. Running was a pulsing accent dot, and Steel at six pixels could not be told from the grey of a stopped or queued run. A run stopped at a failed step is `error` to the edge until someone decides; `status.awaiting_decision` is what makes its dot "waiting for you" rather than red. A Cloud canvas node at rest has a neutral grey border (the ink sweep once made it black) and a selected one the accent; otherwise its border colour is for status. **No all-caps text** (Ivory, 2026-12): write labels, headings, tabs, badges and buttons in sentence case, with no `uppercase` class (nor the wide `tracking-*` that goes with it); an abbreviation (CSV, JSON, HPLC) keeps its own capitals. Tell a label from content by size, weight or grey. Names (devices, instruments, workflows) are shown as written. The linked-workflow drawer and map, the version comparison and the Designer follow this; other pages still hold older `uppercase` labels, to be changed when a page is next worked on, never added to.
+
+**A panel does not introduce itself.** Leave out a label or a sentence saying what the person just opened, or how the feature works in general ("Linked workflow", "These steps belong to ... and are read-only here"): they clicked it. Say only what they could not know otherwise, such as a newer version or a missing value, and put an explanation of a button in its tooltip.
 
 ### The mark
 
@@ -503,7 +505,7 @@ This exists because a driver method rarely returns one number: it returns a rich
 - A pointer whose path isn't in the actual result is skipped, not recorded as `None`; an objective value that isn't a number is dropped rather than failing the trial. The Optimize page only offers **numeric** leaves as objectives and lists the rest as "also saved, but not numeric".
 - Reading a named output back out of a finished run (Data History columns/CSV, Optimize's seed-from-history) goes through `readNamedOutput` in `packages/shared-ui/src/returnValues.ts` — one implementation for all three, since each needs the same "resolve this name through that step's pointer" logic.
 
-**A linked workflow step saves what the workflow saves.** The toolbox publishes each saved workflow's outputs as its `return_paths` (`workflowOutputs` in `workflowBody.ts`: every name its steps save, typed from the step that saves it), so a step linking it gets save fields through the same machinery as an instrument step, with `path` the name inside the workflow. An output is saved under its own name unless renamed on the step (an empty field means "the same name"; `linkOutputBindings` gives the names in effect, and Optimize, `#name` suggestions and the step summary read them). A rename travels as `_return_aliases` on the expanded steps (`expand_workflow_blocks`), and the queue binds the value under both names (`with_aliases`), so the workflow's own later steps still find it by its inner name. An optimization run also reads the expanded steps' `_return_var`/`_return_bindings`; it used to read only top-level `returnVar`/`returnBindings`, which expanded steps do not carry, so a linked workflow fed the optimizer nothing.
+**A linked workflow step saves what the workflow saves.** The toolbox publishes each saved workflow's outputs as its `return_paths` (`workflowOutputs` in `workflowBody.ts`: every name its steps save, typed from the step that saves it), so a step linking it gets save fields through the same machinery as an instrument step, with `path` the name inside the workflow. An output is saved under its own name unless renamed on the step (an empty field means "the same name"; `linkOutputBindings` gives the names in effect, and Optimize, `#name` suggestions and the step summary read them). **A name saved again is overwritten, on purpose, and a rename is how someone keeps both** (Ivory, 2026-12). So a table has one column per name holding the last value saved (`readNamedOutput` / `read_named_output` read from the end; a step that did not run overwrote nothing), while each step keeps its own result in the record; four links to one workflow used to give four columns all showing the *first* link's value. And **a rename replaces the name rather than adding one**: `expand_workflow_blocks` renames the expanded steps themselves (`_rename_saved`: what they save, and every later read of it inside that workflow, arguments, conditions, expressions and prompts alike; a read before the first save is an input and is left alone, and so is a `#name` the caller passed in), so `rinsed` saved as `rinsed_2` leaves an earlier `rinsed` as it was. It used to travel as `_return_aliases` and bind both names, which overwrote the one the person meant to keep; the queue still honours those on runs queued before this. Do not bring the second binding back. **What a workflow takes and saves, through the workflows it links, is the edge's answer** (`workflow_io` in `workflows.py`: `inputs`, `open`, `outputs` with `via`; on every node of the link map, and as `io` on each `/api/workflows` row, which the toolbox uses): a nested output used to be listed nowhere, so workflow 3 linking 2 linking 1 was told it got nothing, and a name a workflow saved and then read was asked for as an input. The pages draw it on the link card, in the drawer (`WorkflowIO.tsx`: each input is a value, `#name` from an earlier step, or "filled in at run"), on the map (`volume → rinsed`) and in the run preview. Tests: `tests/automated/test_linked_outputs.py`, `packages/shared-ui/test/workflowIO.test.mjs`. An optimization run also reads the expanded steps' `_return_var`/`_return_bindings`; it used to read only top-level `returnVar`/`returnBindings`, which expanded steps do not carry, so a linked workflow fed the optimizer nothing.
 
 `example/lab_drivers.py`'s `HPLC.analyze() -> HPLCReport` is the demo deck's worked example of this shape (nested numeric fields plus non-numeric metadata).
 
@@ -548,6 +550,62 @@ touching any of this:
   toolbox entry is only ever the head, so previewing that would show steps other than the ones the
   step will actually run.
 
+- **A chain of links is one walk on the edge, and every reader uses it** (2026-12, issues 111 and
+  112; `link_map` / `link_overview` / `users` in `workflows.py`, served at
+  `GET /api/workflows/{name}/links` and, for the canvas as it is being edited,
+  `POST /api/workflow-links`, its own path so it shadows no workflow name; tests
+  `tests/automated/test_workflow_link_map.py`). Workflow 3 links workflow 2, which links
+  workflow 1: everything used to read one hop from the newest bodies, so saving workflow 1 warned
+  about workflow 2 only, and nothing in workflow 3 said a workflow two links down had changed.
+  The walk follows a link **as a run resolves it**: a pinned link is read at its version, so what
+  is found below is what that version links (workflow 3 pinning an old workflow 2 that still links
+  workflow 1 is a user of workflow 1, though workflow 2's newest version is not). It answers
+  `uses` (the tree down; each node's `version`, `head_version`, `behind`, `missing`, `cycle`, and
+  `runs` from the compatibility verdict), `used_by` (the same turned over, for the map), `users`
+  (everyone a change reaches: `direct`, `via`, `follows`, `versions`) and `changes`. The pages do
+  not walk links themselves: they hold only the newest bodies. `dependents` stays one hop, for
+  the delete check.
+  - **Stepping in:** a link inside the workflow the drawer shows opens in the same drawer, with
+    a breadcrumb along the top (workflow 3 › workflow 2 › workflow 1; the workflow on the canvas is
+    only named there, and a click outside does not close the drawer, only Close or Escape), and the drawer's Links tab
+    draws the chain around the workflow shown (`LinkMap.tsx`: what uses it above, what it uses
+    below, each opening that workflow). The Designer's header has a links button for the canvas's
+    own chain (shown once it links something or is linked); the Library opens the same drawer from
+    a card's "used by" tag, its "Links to" line, and its **Preview** button. The drawer reads nested
+    bodies and maps itself (`loadWorkflow`, `loadLinks`); Detach and Update stay on the canvas's
+    own step, since a link further down belongs to the workflow above it.
+  - **The drawer is the Library's preview** (issue 113): a card shows only what helps pick a
+    workflow (name, description, tags, whether it runs here, how long it takes), with Preview and
+    Load to Designer; the details are in the drawer. Its **History** tab (`loadVersions`, given by
+    the Library only; `VersionHistory` in `WorkflowPeek.tsx`) shows when the workflow shown was
+    first and last saved and every version, each opened in the Designer through `onEditOther`,
+    and marks the version a link runs when it is not the newest. The cards no longer show created
+    and modified dates, and the separate version-history dialog is gone; the list still sorts by
+    both dates. Preview is labelled only when its card has room (a `@container` on the button
+    row): on a narrow card the label cut "Load to Designer" down to "Lo…".
+  - **A change to something a workflow uses is said, never applied** (`changes`, `LinkNotice`):
+    `behind` (a pinned link has a newer saved version; the pin keeps what runs), `followed` (a
+    link following the newest took a change saved after its user was) and `missing`. Said in the
+    Designer as a line under the header, live (the hook reads again on the page socket's
+    `workflows` hint) and closable per change (`ivoryos_link_notices_seen`, keyed by
+    `linkChangeKey`, so the next version says so again); on the Library card as a tag; and in the
+    run preview, where a link behind the newest reads "v1 · v2 saved" (`head_version` on
+    `resolved_links`). The save warning lists every user with its path, split by what the save
+    does to it: runs it next, or keeps its version and is told.
+  - **A loop is said as it is made, and refused however it is run** (kind `loop` in `changes`;
+    `tests/automated/test_workflow_loops.py`). L2 uses L1, then L1 uses L2. The canvas's own links
+    say it before a save: a red line under the header naming the loop and the step to take out
+    (the one notice that cannot be closed), the step itself marked, and a workflow that already
+    uses the open one greyed in the toolbox in both modes (`usersOfCurrent`), since a copy brings
+    its links along. Judged by name, whatever version a link is pinned to: L1 v2 using an L2 pinned
+    to L1 v1 does end, and used to run from L1's own canvas with the old L1 inside the new, while
+    the save said it would not run and every other way of running it refused. **So whoever sends a
+    canvas's steps says whose they are**: `canvas` on `POST /api/queue/runs`, on each stage of
+    `/api/queue/groups` and on `/api/workflows/expand` (`expand_workflow_blocks(canvas=...)`). Not
+    sent by Cloud, whose one link to a workflow *is* running it.
+  - Not done: Cloud (its sequence editor's save warning is still one hop from mirrored heads, and
+    its drawer has no Links tab); the tour's mock edge; agent tools for the chain.
+
 - **Links are pinned by default.** `ref.mode` is `"pinned"` (resolves to exactly `ref.version`
   forever) or `"latest"` (resolves to head, rendered distinctly). A pinned ref to a version that no
   longer exists is a hard rejection at enqueue, never a silent fall back to head — the whole point of
@@ -577,8 +635,9 @@ touching any of this:
   refused while anything links to it, unless forced.
 
 - **Editing notifies at save time, not run time.** Before writing, the Designer calls
-  `/api/workflows/{name}/dependents` and, if anything links to this workflow, offers
-  *Save anyway* / *save under a different name*. Run time is too late: the user is already committed
+  `/api/workflows/{name}/dependents` and, if anything uses this workflow, directly or through
+  others (`users`, above), offers *Save anyway* / *save under a different name*. Run time is too
+  late: the user is already committed
   and will click through. Copies never appear in `dependents` — an inlined copy holds no reference.
 
 - **Inner `batch_action` flags survive expansion**, so a copy and a link of the same protocol
@@ -588,11 +647,8 @@ touching any of this:
   subworkflow used to run as a single batch unit with its inner flags silently ignored. If you change
   either the walk or the expansion, keep them agreeing; see section 8 for the batch model itself.
   The page rebuilds each expanded step without the expander's bookkeeping (`_phase`,
-  `_parent_workflow`, ...) **but keeps `_return_aliases`**: that is the rename a link gives an
-  inner output (`classification` saved as `class_IBP`), and the queue binds the value under both
-  names from it. Dropped, the edge refused any Iterate run whose later step read the renamed
-  name ("reads #class_IBP, but no step before it saves 'class_IBP'"); Optimize and the Designer
-  expand on the server and never lost it.
+  `_parent_workflow`, ...), and takes what it saves from `_return_var` / `_return_bindings`, where
+  a link's rename already is (section 12).
 
 - **A linked workflow used as a step runs its main steps only; its prep and cleanup run when it is the run** (on its own, or as a stage, section 8a). Prep and cleanup mean "once per run, around what repeats", and a call from the middle of another workflow is not a run. They used to run anyway, three different ways: in place around the step (the Designer's Run), hoisted to the two ends of the run (Once, Iterate, Optimize, so the same design run once gave two different orders), and whole on every row for a workflow linked inside a linked one. Now: the bench marks every link of a design run as one with `phases: ['script']` (`mainOnlyLink`/`mainOnlyLinks` in `workflowBody.ts`: the Designer's Run and its preview, Once, Iterate, Optimize), `expand_workflow_blocks` applies the same to any link it finds *inside* a linked workflow (`_depth >= 1`), the Python preview's function for a workflow holds its main steps only, and the link drawer shows Prep and Cleanup marked "not run as a step". The run tabs say so and point to Stages for the whole workflow. **A top-level link that names no phases is still the whole workflow**: that is what Cloud's "run this workflow" node and a stage with nothing to fill in send, and Cloud's iterating node still splits it prep once / body per row / cleanup once (`phaseLink`). A stage does the same (`splitRepeatedLinks`, now used only there). **Everything that rebuilds a step keeps a link's `ref` and `phases`** (`linkKeysOf` in `runConfig.ts`: `toWireBlock`, `resolveFixedBlock`, the optimization template); the template and `resolveFixedBlock` used to drop `ref`, so a pinned link in an optimization, or in any prep or cleanup, ran the newest saved version. A linked workflow's inputs still list every `#name` in its prep and cleanup too (`scanDynamicParams`): they are needed when it runs as a stage, and are simply unused when it runs as a step.
 - **The preview panel (`WorkflowMap`) must never compute the step list itself.** It renders whatever

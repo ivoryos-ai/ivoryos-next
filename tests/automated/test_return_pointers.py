@@ -275,11 +275,15 @@ def test_a_linked_workflow_output_renamed_by_its_step_is_bound_under_both_names(
         # `y` renamed; `purity` left as it is (an empty name means the same name).
         "returnBindings": [{"path": "y", "var": "yield_a"}, {"path": "purity", "var": ""}],
     }], str(d))
-    assert steps[0]["params"]["_return_aliases"] == [["y", "yield_a"]]
-    assert with_aliases({"y": 3.0, "purity": 0.5}, steps[0]["params"]["_return_aliases"]) == {"y": 3.0, "yield_a": 3.0, "purity": 0.5}
-    # A link that renames nothing adds nothing.
+    # The step saves the new name in place of its own, not beside it.
+    assert steps[0]["params"]["_return_bindings"] == [
+        {"path": "yield_pct", "var": "yield_a"}, {"path": "metrics.purity", "var": "purity"}]
+    assert steps[0]["params"]["_return_var"] == "yield_a, purity"
+    # A run queued by an edge from before this still carries its renames beside the step.
+    assert with_aliases({"y": 3.0}, [["y", "yield_a"]]) == {"y": 3.0, "yield_a": 3.0}
+    # A link that renames nothing changes nothing.
     plain = wf.expand_workflow_blocks([{"instrument": wf.LIBRARY_INSTRUMENT, "method": "assay", "params": {}}], str(d))
-    assert "_return_aliases" not in plain[0]["params"]
+    assert plain[0]["params"]["_return_var"] == "y, purity"
 
 
 @pytest.mark.asyncio

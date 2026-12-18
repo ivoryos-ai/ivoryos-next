@@ -188,23 +188,67 @@ export function flattenSavedBody(body: SavedWorkflowBody | undefined): SavedBloc
   ];
 }
 
-/** `#var` placeholders a saved body exposes for its caller to fill in. */
-export function scanDynamicParams(body: SavedWorkflowBody | undefined): Record<string, any> {
+/**
+ * `#var` placeholders a saved body exposes for its caller to fill in.
+ *
+ * With `linkedOutputs` (what a workflow it links saves, by name), a name read only after a step
+ * saves it is left out: it is the workflow's own value, not the caller's. The edge gives the same
+ * answer for every saved workflow (`workflow_io`), at the versions its links are pinned to; this is
+ * for a body in hand.
+ */
+export function scanDynamicParams(
+  body: SavedWorkflowBody | undefined,
+  linkedOutputs?: (workflow: string) => string[],
+): Record<string, any> {
   const params: Record<string, any> = {};
+  let saved = new Set<string>();
   const walk = (value: any, type: string) => {
     if (typeof value === 'string' && value.startsWith('#')) {
-      params[value.substring(1)] = { type, required: true };
+      if (!saved.has(value.substring(1))) params[value.substring(1)] ??= { type, required: true };
     } else if (value && typeof value === 'object') {
       // Inside a dict or an object: the type recorded is the whole argument's, so not this value's.
       Object.values(value).forEach((v) => walk(v, 'str'));
     }
   };
-  flattenSavedBody(body).forEach((b: any) => {
-    Object.entries(b.args || b.params || {}).forEach(([key, value]) => {
-      walk(value, (b.arg_types && b.arg_types[key]) || 'str');
+  const read = (blocks: any[]) => {
+    saved = new Set<string>();
+    blocks.forEach((b: any) => {
+      Object.entries(b.args || b.params || {}).forEach(([key, value]) => {
+        walk(value, (b.arg_types && b.arg_types[key]) || 'str');
+      });
+      if (linkedOutputs) savedStepNames(b, linkedOutputs).forEach(n => saved.add(n));
     });
-  });
+  };
+  read(flattenSavedBody(body));
+  // Used as a step only its main steps run, so a name its prep saves has to be given then.
+  if (linkedOutputs) read(body?.script || body?.sequence || []);
   return params;
+}
+
+/** The names a saved step leaves for later ones: its outputs, a link's, an answer, a variable. */
+export function savedStepNames(b: any, linkedOutputs: (workflow: string) => string[]): string[] {
+  const args = b?.args || b?.params || {};
+  const method = String(b?.action || b?.method || '');
+  if (b?.instrument === LIBRARY_INSTRUMENT) {
+    const renames = linkRenames(b);
+    return linkedOutputs(method).map(n => renames[n] || n);
+  }
+  const bindings = b?.return_bindings || b?.returnBindings;
+  const names = Array.isArray(bindings) && bindings.length
+    ? bindings.map((x: any) => String(x?.var || '').trim())
+    : String(b?.return || b?.returnVar || '').split(',').map((n: string) => n.trim());
+  if ((b?.instrument === 'Flow_Control' || b?.instrument === 'Flow Control') && (method === 'User_Input' || method === 'Set_Variable')) {
+    names.push(String(args.variable_name || '').trim());
+  }
+  return names.filter(Boolean);
+}
+
+/** The outputs a link saves under another name: `{name in the workflow: name here}`. */
+export function linkRenames(b: any): Record<string, string> {
+  const bindings = b?.return_bindings || b?.returnBindings;
+  return Object.fromEntries((Array.isArray(bindings) ? bindings : [])
+    .map((x: any) => [String(x?.path || ''), String(x?.var || '').trim()])
+    .filter(([path, name]: string[]) => path && name && name !== path));
 }
 
 /**
@@ -273,10 +317,10 @@ export function reuseWorkflow(
     // One group, so the steps arrive as a single collapsible unit rather than loose on the canvas.
     // `from` is a label recording where they came from — it creates no ongoing relationship.
     const group = { id: newGroupId(), name, from: { name, version: body.version } };
+    // A step that is itself a link stays one, pinned as it was: without its `ref` it would run the
+    // newest version of that workflow instead, and look like an ordinary step while doing it.
     return flattenSavedBody(body).map(saved => ({
       ...toSequenceBlock(saved, instruments),
-      // A copied block must not keep the source's own link metadata as if it were its own.
-      ref: undefined,
       group,
     }));
   }
@@ -502,6 +546,11 @@ type OutputLeaf = { path: string; type: string; numeric: boolean };
  * so an optimizer can tell a number from a sample id. An output whose source cannot be read is
  * assumed numeric, the same assumption Optimize makes for an imported sequence.
  *
+ * Its main steps only, which is what a workflow used as a step runs. A link among them saves what
+ * the linked workflow saves, under its own names unless the link renames them: `leavesOf` gives
+ * those for `(LIBRARY_INSTRUMENT, name)`. The edge answers this for every saved workflow at the
+ * versions its links are pinned to (`workflow_io`), and the pages use that when they have it.
+ *
  * Published as a workflow's `return_paths` in the toolbox, so a linked step gets its outputs
  * through the machinery every instrument step already uses: `path` is the name inside the
  * workflow, and the step's `returnBindings` say what it is saved as here.
@@ -514,8 +563,13 @@ export function workflowOutputs(
   const add = (name: string, leaf?: OutputLeaf) => {
     if (name && !out.some(o => o.path === name)) out.push({ path: name, type: leaf?.type || 'Any', numeric: leaf ? !!leaf.numeric : true });
   };
-  flattenSavedBody(body).forEach((b: any) => {
+  (body?.script || body?.sequence || []).forEach((b: any) => {
     const leaves = leavesOf(String(b.instrument || ''), String(b.action || b.method || '')) || [];
+    if (b.instrument === LIBRARY_INSTRUMENT && leaves.length) {
+      const renames = linkRenames(b);
+      leaves.forEach(leaf => add(renames[leaf.path] || leaf.path, leaf));
+      return;
+    }
     const bindings = b.return_bindings || b.returnBindings;
     if (Array.isArray(bindings) && bindings.length) {
       bindings.forEach((x: any) => add(String(x?.var || '').trim(), leaves.find(l => l.path === x?.path)));
@@ -530,8 +584,8 @@ export function workflowOutputs(
 /**
  * A linked workflow step's outputs and the name each is saved under here: what its
  * `returnBindings` say, or the workflow's own name for it. Nothing to store until someone renames
- * one; the run binds an unrenamed output under its inner name anyway (expand_workflow_blocks,
- * `_return_aliases`, binds a renamed one under both).
+ * one: the run binds an output under its name in the workflow unless the link renames it, and then
+ * under the new name only (expand_workflow_blocks).
  */
 export function linkOutputBindings(block: { schema?: any; returnBindings?: { path: string; var: string }[] }): { path: string; var: string }[] {
   const leaves: OutputLeaf[] = Array.isArray(block.schema?.return_paths) ? block.schema.return_paths : [];
@@ -598,7 +652,10 @@ export function uniquifyReturnVars(
       returnVar: returnVarNames(block).map(name => rename.get(name) || name).join(', '),
       // A renamed output has to be renamed in its pointer too, or the binding would keep
       // writing the old (colliding) name and the rename would silently do nothing.
-      ...(block.returnBindings?.length
+      // A link left under its workflow's own names has no pointers until one is renamed.
+      ...(block.instrument === LIBRARY_INSTRUMENT && returnVarNames(block).some(name => rename.has(name))
+        ? { returnBindings: linkOutputBindings(block).map(b => ({ path: b.path, var: rename.get(b.var) || b.var })) }
+        : block.returnBindings?.length
         ? { returnBindings: block.returnBindings.map(b => ({ ...b, var: rename.get(b.var) || b.var })) }
         : {}),
       params: rewrite(block.params || {}),

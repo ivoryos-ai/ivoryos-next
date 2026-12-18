@@ -93,8 +93,16 @@ edited.
 | Tied to the saved workflow | no, they are yours to edit | yes, pinned to the version it had |
 | When the saved workflow changes | nothing happens | the link keeps its version until you update it; **Detach** turns it into a copy |
 
+Two workflows cannot use each other. If L2 uses L1, the toolbox greys L2 out while L1 is open, and
+a loop that gets on the canvas another way is named in red at the top, before you save.
+
 A linked workflow used as a step runs its **Main** steps only. Its own Prep and Cleanup run when
 it is the whole run: on its own, or as a [stage](/run/stages/).
+
+What a linked workflow saves can be read by every later step as `#name`, also when the name was
+saved by a workflow it links itself. The link shows those names after its arrow (`→ rinsed`), and
+**View steps** lists its inputs and outputs. Saving the same name again overwrites it, so linking a
+workflow twice leaves one `rinsed`, the last. To keep both, type another name after the arrow.
 
 **Groups** are for tidiness: **Select** several consecutive steps and group them, and they
 collapse, move and delete together. A group tracks nothing.

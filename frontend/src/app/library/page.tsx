@@ -3,9 +3,11 @@ import { API_BASE, withBase } from '@/config';
 import { canvasHasUnsavedWork, canvasWorkflowName, handOffToDesigner } from '@/designerHandoff';
 
 import { useState, useEffect } from 'react';
-import { Book, Download, Search, Calendar, Clock, Filter, ArrowUpDown, AlertTriangle, Trash2, Link2, History, X, Tag, Plus } from 'lucide-react';
+import { Download, Search, Clock, Filter, ArrowUpDown, AlertTriangle, Trash2, Link2, X, Tag, Plus, Eye } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
-import { workflowSignature, toSequenceBlocks, confirmDialog, notify, besideDock, runtimeSummary, formatDuration, type WorkflowRuntime, useDocumentTheme } from '@ivoryos/shared-ui';
+import { HoverTip, useHoverTip } from '@/components/HoverTip';
+import { workflowSignature, toSequenceBlocks, confirmDialog, notify, runtimeSummary, formatDuration, type WorkflowRuntime, useDocumentTheme, WorkflowPeek, linkChangeText, viaText, type LinkUser, type LinkChange, type WorkflowPeekTarget } from '@ivoryos/shared-ui';
+import { fetchSavedWorkflow, fetchWorkflowLinks, fetchWorkflowVersions } from '@/workflowLinks';
 
 type WorkflowItem = {
   name: string;
@@ -18,6 +20,10 @@ type WorkflowItem = {
   note?: string;
   links?: string[];
   linked_by?: string[];
+  // Everyone a change to this workflow reaches, through other workflows too, and the workflows it
+  // uses that have changed (edge workflows.py link_overview). `linked_by` is the direct ones.
+  used_by?: LinkUser[];
+  link_changes?: LinkChange[];
   // Free-form labels, stored beside the workflow rather than inside it. Tags rather than folders
   // because a protocol genuinely belongs to several groupings at once ("screening" *and*
   // "calibration"), and because a folder would be a second identity for something whose name is
@@ -45,16 +51,22 @@ const MAX_TAG_LENGTH = 40;
  * of every card forever. One name is still shown outright, since at that point the name is
  * shorter than the count would be.
  */
-function LinkLine({ names, tone, lead, tooltipTitle }: {
+function LinkLine({ names, tone, lead, tooltipTitle, onOpen }: {
   names: string[];
   tone: 'warn' | 'muted';
   lead: string;
   tooltipTitle: string;
+  /** Opens the chain of linked workflows this line is one hop of. */
+  onOpen?: () => void;
 }) {
   const isWarn = tone === 'warn';
+  const tip = useHoverTip();
   return (
     <div
-      className={`group/links relative mt-2 flex items-center gap-1.5 text-[11px] ${
+      {...tip.handlers}
+      onClick={onOpen}
+      role={onOpen ? 'button' : undefined}
+      className={`mt-2 flex items-center gap-1.5 text-[11px] ${onOpen ? 'cursor-pointer hover:text-gray-800 dark:hover:text-gray-200 ' : ''}${
         isWarn
           ? 'mt-3 rounded-lg px-2 py-1.5 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/40'
           : 'text-gray-500 dark:text-gray-400'
@@ -67,14 +79,13 @@ function LinkLine({ names, tone, lead, tooltipTitle }: {
       <span className="min-w-0 flex-1 truncate">
         {lead} <strong>{names.length === 1 ? names[0] : `${names.length} workflows`}</strong>
       </span>
-      {/* Above rather than below: these sit low on the card, and a tooltip opening downward fell
-          outside it and got clipped by the grid. */}
-      <div className="hidden group-hover/links:block absolute left-0 bottom-full mb-1.5 z-50 w-max max-w-[240px] p-2.5 rounded-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900 text-[11px] shadow-xl pointer-events-none">
+      {/* Drawn over the page (HoverTip), so neither the grid nor the top of the list cuts it off. */}
+      <HoverTip anchor={tip.anchor} maxWidth={240}>
         <p className="font-semibold mb-1 opacity-70">{tooltipTitle}</p>
         <ul className="space-y-0.5">
           {names.map(n => <li key={n} className="break-words">{n}</li>)}
         </ul>
-      </div>
+      </HoverTip>
     </div>
   );
 }
@@ -94,14 +105,15 @@ function LinkLine({ names, tone, lead, tooltipTitle }: {
  */
 function IncompatibleLine({ compatibility }: { compatibility: NonNullable<WorkflowItem['compatibility']> }) {
   const { error_count: count, errors } = compatibility;
+  const tip = useHoverTip();
   return (
-    <div className="group/compat relative mt-3 flex items-center gap-1.5 text-[11px] rounded-lg px-2 py-1.5 text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40">
+    <div {...tip.handlers} className="mt-3 flex items-center gap-1.5 text-[11px] rounded-lg px-2 py-1.5 text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40">
       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
       <span className="min-w-0 flex-1 truncate">
         Won&apos;t run on this deck — <strong>{count === 1 ? '1 problem' : `${count} problems`}</strong>
         {compatibility.deck_version ? <span className="opacity-70"> · written for deck v{compatibility.deck_version}</span> : null}
       </span>
-      <div className="hidden group-hover/compat:block absolute left-0 bottom-full mb-1.5 z-50 w-max max-w-[300px] p-2.5 rounded-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900 text-[11px] shadow-xl pointer-events-none">
+      <HoverTip anchor={tip.anchor} maxWidth={300}>
         <p className="font-semibold mb-1 opacity-70">Checked against the connected instruments:</p>
         <ul className="space-y-1">
           {errors.map((e: { where?: string; message: string }, i: number) => (
@@ -114,7 +126,7 @@ function IncompatibleLine({ compatibility }: { compatibility: NonNullable<Workfl
             <li className="opacity-60">…and {count - errors.length} more. Open it in the Designer to see every step.</li>
           )}
         </ul>
-      </div>
+      </HoverTip>
     </div>
   );
 }
@@ -127,26 +139,81 @@ function IncompatibleLine({ compatibility }: { compatibility: NonNullable<Workfl
  */
 const USED_BY_TAG = 'used by others';
 
-function UsedByTag({ names }: { names: string[] }) {
+/** Everyone a change to a workflow reaches; an edge from before that walk lists the direct ones. */
+const usersOf = (w: WorkflowItem): LinkUser[] =>
+  w.used_by ?? (w.linked_by || []).map(name => ({ name, direct: true, via: [], follows: true, versions: [] }));
+
+// As many names as a hover shows before "and N more": twenty made a tooltip taller than the window
+// for a card near the top, and it cannot be scrolled.
+const TOOLTIP_NAMES = 8;
+
+function UsedByTag({ users, onOpen }: { users: LinkUser[]; onOpen: () => void }) {
+  const shown = [...users.filter(u => u.direct), ...users.filter(u => !u.direct)].slice(0, TOOLTIP_NAMES);
+  const shownDirect = shown.filter(u => u.direct);
+  const shownIndirect = shown.filter(u => !u.direct);
+  const tip = useHoverTip();
   return (
-    <span className="group/usedby relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-900/20 dark:border-emerald-800/40 dark:text-emerald-400">
+    <button
+      {...tip.handlers}
+      type="button"
+      onClick={onOpen}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-800/40 dark:text-emerald-400 dark:hover:bg-emerald-900/40"
+    >
       <Link2 className="w-3 h-3" />
-      used by {names.length === 1 ? names[0] : `${names.length}`}
-      <span className="hidden group-hover/usedby:block absolute left-0 bottom-full mb-1.5 z-50 w-max max-w-[240px] p-2.5 rounded-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900 text-[11px] font-normal shadow-xl pointer-events-none">
-        <span className="block font-semibold mb-1 opacity-70">Editing this changes {names.length > 1 ? 'them' : 'it'} too:</span>
-        {names.map(n => <span key={n} className="block break-words">{n}</span>)}
-      </span>
-    </span>
+      used by {users.length === 1 ? users[0].name : `${users.length}`}
+      <HoverTip anchor={tip.anchor} maxWidth={260}>
+        {shownDirect.length > 0 && (
+          <>
+            <span className="block font-semibold mb-1 opacity-70">Links it:</span>
+            {shownDirect.map(u => <span key={u.name} className="block break-words">{u.name}</span>)}
+          </>
+        )}
+        {shownIndirect.length > 0 && (
+          <>
+            <span className={`block font-semibold mb-1 opacity-70 ${shownDirect.length ? 'mt-1.5' : ''}`}>Through another workflow:</span>
+            {shownIndirect.map(u => (
+              <span key={u.name} className="block break-words">{u.name} <span className="opacity-60">{viaText(u.via)}</span></span>
+            ))}
+          </>
+        )}
+        {users.length > shown.length && <span className="block mt-1 opacity-60">and {users.length - shown.length} more</span>}
+      </HoverTip>
+    </button>
   );
 }
 
-type VersionEntry = {
-  version: number;
-  updated_at: number;
-  note?: string;
-  author?: string;
-  steps: number;
-};
+/**
+ * A workflow this one uses has changed: a newer version is saved than the one it runs, a link that
+ * follows the newest has taken a change, or a linked workflow is gone. Told, not applied.
+ */
+function ChangedTag({ changes, onOpen }: { changes: LinkChange[]; onOpen: () => void }) {
+  const loop = changes.some(c => c.kind === 'loop');
+  const bad = loop || changes.some(c => c.kind === 'missing');
+  const shown = changes.slice(0, TOOLTIP_NAMES);
+  const tip = useHoverTip();
+  return (
+    <button
+      {...tip.handlers}
+      type="button"
+      onClick={onOpen}
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${bad
+        ? 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100 dark:bg-red-900/20 dark:border-red-800/40 dark:text-red-300'
+        : 'bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100 dark:bg-amber-500/20 dark:border-amber-700/40 dark:text-amber-300'}`}
+    >
+      <AlertTriangle className="w-3 h-3" />
+      {loop ? 'loop, will not run' : changes.length === 1 ? `${changes[0].name} ${changes[0].kind === 'missing' ? 'missing' : 'changed'}` : `${changes.length} linked changed`}
+      <HoverTip anchor={tip.anchor} maxWidth={280}>
+        {shown.map((c, i) => (
+          <span key={i} className="block break-words">
+            <span className="font-semibold">{c.name}</span> {linkChangeText(c)}
+            {c.via.length > 0 && <span className="opacity-60"> · {viaText(c.via)}</span>}
+          </span>
+        ))}
+        {changes.length > shown.length && <span className="block mt-1 opacity-60">and {changes.length - shown.length} more</span>}
+      </HoverTip>
+    </button>
+  );
+}
 
 export default function LibraryPage() {
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
@@ -169,8 +236,12 @@ export default function LibraryPage() {
   const [tagEditor, setTagEditor] = useState<{ name: string; tags: string[] } | null>(null);
   const [tagDraft, setTagDraft] = useState('');
   const [savingTags, setSavingTags] = useState(false);
-  const [historyFor, setHistoryFor] = useState<string | null>(null);
-  const [versions, setVersions] = useState<VersionEntry[] | null>(null);
+  // A workflow opened to read, in the drawer: its steps, the chain of workflows it links and is
+  // linked by, or its versions. Every workflow on that chain opens in the same drawer. This is the
+  // card's Preview too (issue 113): the details live here, so the card shows only what helps pick.
+  const [peek, setPeek] = useState<{ target: WorkflowPeekTarget; view: 'steps' | 'links' | 'history' } | null>(null);
+  const openPeek = (workflow: WorkflowItem, view: 'steps' | 'links' | 'history') =>
+    setPeek({ target: { name: workflow.name, version: workflow.version }, view });
 
   useEffect(() => {
 
@@ -267,7 +338,7 @@ export default function LibraryPage() {
     // AND across selected tags: each one you add narrows the list, which is what people expect
     // from filter chips and what makes combining two of them useful.
     && activeTags.every(t => hasTag(w, t))
-    && (!usedByOnly || (w.linked_by?.length ?? 0) > 0)
+    && (!usedByOnly || usersOf(w).length > 0)
   ).sort((a, b) => {
      if (workingFirst) {
        const broken = (w: WorkflowItem) => (w.compatibility?.status === 'broken' ? 1 : 0);
@@ -317,18 +388,6 @@ export default function LibraryPage() {
       fetchWorkflows();
     } catch (e: any) {
       await notify(e.message, { title: 'Could not delete', tone: 'error' });
-    }
-  };
-
-  const fetchVersions = async (name: string) => {
-    setHistoryFor(name);
-    setVersions(null);
-    try {
-      const res = await fetch(`${API_BASE}/api/workflows/${name}/versions`);
-      const data = await res.json();
-      setVersions(data.versions || []);
-    } catch (e) {
-      setVersions([]);
     }
   };
 
@@ -464,10 +523,10 @@ export default function LibraryPage() {
             </div>
         </div>
 
-        {(allTags.length > 0 || workflows.some(w => (w.linked_by?.length ?? 0) > 0)) && (
+        {(allTags.length > 0 || workflows.some(w => usersOf(w).length > 0)) && (
           <div className="px-8 pb-2 flex items-center flex-wrap gap-2">
             <Tag className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-            {workflows.some(w => (w.linked_by?.length ?? 0) > 0) && (
+            {workflows.some(w => usersOf(w).length > 0) && (
               <button
                 onClick={() => setUsedByOnly(v => !v)}
                 title="Added automatically to every workflow another workflow links to"
@@ -566,6 +625,7 @@ export default function LibraryPage() {
                             names={workflow.links!}
                             lead="Links to"
                             tooltipTitle="Resolves at run time to:"
+                            onOpen={() => openPeek(workflow, 'links')}
                           />
                         )}
                         {/* Labels, not controls. Filtering lives in one place — the chip bar above
@@ -575,7 +635,8 @@ export default function LibraryPage() {
                           {/* The blast radius of editing this workflow: these resolve to it at run
                               time and change with it. Copies never appear here, because an inlined
                               copy holds no reference for anything to propagate through. */}
-                          {(workflow.linked_by?.length ?? 0) > 0 && <UsedByTag names={workflow.linked_by!} />}
+                          {usersOf(workflow).length > 0 && <UsedByTag users={usersOf(workflow)} onOpen={() => openPeek(workflow, 'links')} />}
+                          {(workflow.link_changes?.length ?? 0) > 0 && <ChangedTag changes={workflow.link_changes!} onOpen={() => openPeek(workflow, 'links')} />}
                           {(workflow.tags || []).map(tag => (
                             <span
                               key={tag}
@@ -593,25 +654,21 @@ export default function LibraryPage() {
                           </button>
                         </div>
                     </div>
-                    <div className="mt-4 space-y-2">
-                        <div className="flex items-center space-x-2 text-[10px] text-gray-500 uppercase font-bold tracking-wider">
-                            <Calendar className="w-3.5 h-3.5" />
-                            <span>Created: {workflow.created_at ? new Date(workflow.created_at).toLocaleDateString() : 'N/A'}</span>
-                        </div>
-                        <div className="flex items-center space-x-2 text-[10px] text-gray-500 uppercase font-bold tracking-wider">
-                            <Clock className="w-3.5 h-3.5" />
-                            <span>Modified: {workflow.updated_at ? new Date(workflow.updated_at).toLocaleString() : 'N/A'}</span>
-                        </div>
-                    </div>
-                    <div className="mt-6 flex items-center gap-2">
+                    {/* No dates here (issue 113): hardly anyone needs them at a glance, and they
+                        took two lines of every card. The list still sorts by them, and Preview's
+                        History tab shows them with every version. */}
+                    {/* A container, so Preview is labelled only when the card has room for both
+                        labels (about 17rem): on a narrow card the label cost the primary action
+                        beside it its own, which read "Lo…". */}
+                    <div className="@container mt-5 flex items-center gap-2">
                         <button
-                            onClick={() => fetchVersions(workflow.name)}
-                            title="Version history"
+                            onClick={() => openPeek(workflow, 'steps')}
+                            aria-label="Preview"
+                            title="Preview: its steps, the workflows it is linked with, and its versions"
                             className="flex items-center justify-center gap-2 shrink-0 px-3 py-2 bg-gray-50 hover:bg-gray-100 dark:bg-white/5 dark:hover:bg-white/10 text-gray-600 dark:text-gray-300 rounded-lg transition-colors text-sm font-medium"
                         >
-                            {/* Icon-only: at three-column widths the label was costing enough
-                                room to truncate the primary action next to it. */}
-                            <History className="w-4 h-4" />
+                            <Eye className="w-4 h-4 shrink-0" />
+                            <span className="hidden @min-[17rem]:inline">Preview</span>
                         </button>
                         {/* flex-1 + min-w-0 so the primary action absorbs the remaining width and
                             truncates instead of overflowing the card at three-column widths. */}
@@ -629,6 +686,22 @@ export default function LibraryPage() {
           )}
         </div>
       </div>
+
+      <WorkflowPeek
+        target={peek?.target ?? null}
+        view={peek?.view}
+        loadWorkflow={fetchSavedWorkflow}
+        loadLinks={target => fetchWorkflowLinks(target.name, target.mode === 'latest' ? undefined : target.version)}
+        loadVersions={fetchWorkflowVersions}
+        revision={workflows.map(w => `${w.name}@${w.version}`).join('|')}
+        onEdit={peek ? () => { const { name } = peek.target; setPeek(null); requestLoad(name); } : undefined}
+        onEditOther={(name, version) => {
+          setPeek(null);
+          // The newest version opens clean; an older one opens as an edit, as from the history.
+          requestLoad(name, version && version !== workflows.find(w => w.name === name)?.version ? version : undefined);
+        }}
+        onClose={() => setPeek(null)}
+      />
 
       {tagEditor && (() => {
         // Only tags that aren't already on this workflow are worth offering — a suggestion that
@@ -754,51 +827,6 @@ export default function LibraryPage() {
         </div>
         );
       })()}
-
-      {historyFor && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" style={besideDock} onClick={() => setHistoryFor(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg max-h-[80vh] flex flex-col bg-white dark:bg-[#111] rounded-2xl shadow-2xl border border-gray-200 dark:border-white/10">
-            <header className="shrink-0 px-5 py-4 border-b border-gray-200 dark:border-white/10 flex items-start justify-between">
-              <div className="min-w-0">
-                <h2 className="text-base font-bold text-gray-900 dark:text-white break-words">{historyFor}</h2>
-                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  Every save is kept. Opening an older version does not roll anything back on its own —
-                  saving from the Designer is what creates the next version.
-                </p>
-              </div>
-              <button onClick={() => setHistoryFor(null)} className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/10 shrink-0 ml-4">
-                <X className="w-4 h-4" />
-              </button>
-            </header>
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2">
-              {versions === null && <p className="text-sm text-gray-400 py-6 text-center">Loading...</p>}
-              {versions?.length === 0 && <p className="text-sm text-gray-400 py-6 text-center">No history recorded yet.</p>}
-              {versions?.map((v, i) => (
-                <div key={v.version} className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-gray-50 dark:bg-white/[0.03] border border-gray-200/70 dark:border-white/5">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-gray-800 dark:text-gray-100">v{v.version}</span>
-                      {i === 0 && <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gray-100 dark:bg-white/10 text-gray-900 dark:text-white dark:bg-white/10 dark:text-white">Current</span>}
-                      <span className="text-[11px] text-gray-400">{v.steps} steps</span>
-                    </div>
-                    <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 truncate">
-                      {v.updated_at ? new Date(v.updated_at).toLocaleString() : 'unknown time'}
-                      {v.author ? ` \u00b7 ${v.author}` : ''}
-                      {v.note ? ` \u00b7 ${v.note}` : ''}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => requestLoad(historyFor, v.version)}
-                    className="shrink-0 px-3 py-1.5 text-xs font-medium rounded-lg bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 dark:bg-white/5 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/10"
-                  >
-                    Open
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

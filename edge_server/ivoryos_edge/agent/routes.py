@@ -718,7 +718,7 @@ async def agent_accept(proposal_id: int, request: Request):
                 steps = []
                 for phase, key in (("prep", "prep"), ("main", "script"), ("cleanup", "cleanup")):
                     steps += wf.expand_workflow_blocks(
-                        list(body.get(key) or []), WORKFLOWS_DIR, phase, resolved=resolved_links,
+                        list(body.get(key) or []), WORKFLOWS_DIR, phase, resolved=resolved_links, canvas=row.name,
                     )
                 supplied = (row.payload or {}).get("variables") or {}
                 if supplied:

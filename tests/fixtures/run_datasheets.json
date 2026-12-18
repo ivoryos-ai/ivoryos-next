@@ -1191,6 +1191,305 @@
     "prep": [],
     "cleanup": []
    }
+  },
+  {
+   "name": "a name saved by several steps: one column, the last value saved; a renamed one has its own",
+   "record": {
+    "id": 90,
+    "name": "Rinses",
+    "status": "completed",
+    "start_time": "2026-12-15T10:00:00",
+    "parameters": {
+     "type": "Spreadsheet",
+     "variables": [
+      "volume"
+     ],
+     "rows": [
+      {
+       "volume": "1"
+      }
+     ],
+     "batch_size": 1,
+     "sequence_template": [
+      {
+       "instrument": "rinser",
+       "method": "rinse",
+       "returnVar": "rinsed",
+       "returnBindings": null
+      },
+      {
+       "instrument": "rinser",
+       "method": "rinse",
+       "returnVar": "rinsed",
+       "returnBindings": null
+      },
+      {
+       "instrument": "rinser",
+       "method": "rinse",
+       "returnVar": "rinsed_2",
+       "returnBindings": null
+      },
+      {
+       "instrument": "rinser",
+       "method": "rinse",
+       "returnVar": "rinsed",
+       "returnBindings": null
+      }
+     ]
+    },
+    "steps": [
+     {
+      "id": 0,
+      "sequence_index": 0,
+      "instrument": "rinser",
+      "method": "rinse",
+      "status": "completed",
+      "parameters": {
+       "_row": 0,
+       "_block": 0,
+       "_return_var": "rinsed"
+      },
+      "outputs": {
+       "result": 2.5
+      },
+      "error": null
+     },
+     {
+      "id": 1,
+      "sequence_index": 1,
+      "instrument": "rinser",
+      "method": "rinse",
+      "status": "completed",
+      "parameters": {
+       "_row": 0,
+       "_block": 1,
+       "_return_var": "rinsed"
+      },
+      "outputs": {
+       "result": 5
+      },
+      "error": null
+     },
+     {
+      "id": 2,
+      "sequence_index": 2,
+      "instrument": "rinser",
+      "method": "rinse",
+      "status": "completed",
+      "parameters": {
+       "_row": 0,
+       "_block": 2,
+       "_return_var": "rinsed_2"
+      },
+      "outputs": {
+       "result": 0.7
+      },
+      "error": null
+     },
+     {
+      "id": 3,
+      "sequence_index": 3,
+      "instrument": "rinser",
+      "method": "rinse",
+      "status": "skipped",
+      "parameters": {
+       "_row": 0,
+       "_block": 3,
+       "_return_var": "rinsed"
+      },
+      "outputs": null,
+      "error": null
+     }
+    ]
+   },
+   "expected": {
+    "type": "Spreadsheet",
+    "variables": [
+     "volume",
+     "rinsed",
+     "rinsed_2"
+    ],
+    "rows": [
+     {
+      "row": 1,
+      "status": "completed",
+      "values": [
+       "1",
+       5,
+       0.7
+      ]
+     }
+    ],
+    "deck_version": null,
+    "batch_size": 1,
+    "prep": [],
+    "cleanup": []
+   }
+  },
+  {
+   "name": "optimization of a linked workflow: its outputs are named in the expanded steps' params",
+   "record": {
+    "id": 91,
+    "name": "Linked",
+    "status": "completed",
+    "start_time": "2026-12-15T10:00:00",
+    "parameters": {
+     "type": "Optimization",
+     "optimizer": "ax",
+     "budget": 2,
+     "parameter_space": [
+      {
+       "name": "volume",
+       "type": "range",
+       "bounds": [
+        0,
+        5
+       ],
+       "value_type": "float"
+      }
+     ],
+     "objective_config": [
+      {
+       "name": "purity",
+       "minimize": false
+      }
+     ],
+     "sequence_template": [
+      {
+       "instrument": "rinser",
+       "method": "rinse",
+       "params": {
+        "volume": "#volume",
+        "_return_var": "rinsed"
+       }
+      },
+      {
+       "instrument": "hplc",
+       "method": "read",
+       "params": {
+        "_return_bindings": [
+         {
+          "path": "area",
+          "var": "purity"
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "steps": [
+     {
+      "id": 0,
+      "sequence_index": 0,
+      "instrument": "rinser",
+      "method": "rinse",
+      "status": "completed",
+      "parameters": {
+       "volume": 1,
+       "_vars": {
+        "volume": "volume"
+       },
+       "_return_var": "rinsed"
+      },
+      "outputs": {
+       "result": 10
+      },
+      "error": null
+     },
+     {
+      "id": 1,
+      "sequence_index": 1,
+      "instrument": "hplc",
+      "method": "read",
+      "status": "completed",
+      "parameters": {
+       "_return_bindings": [
+        {
+         "path": "area",
+         "var": "purity"
+        }
+       ]
+      },
+      "outputs": {
+       "result": {
+        "area": 0.5
+       }
+      },
+      "error": null
+     },
+     {
+      "id": 2,
+      "sequence_index": 2,
+      "instrument": "rinser",
+      "method": "rinse",
+      "status": "completed",
+      "parameters": {
+       "volume": 2,
+       "_vars": {
+        "volume": "volume"
+       },
+       "_return_var": "rinsed"
+      },
+      "outputs": {
+       "result": 11
+      },
+      "error": null
+     },
+     {
+      "id": 3,
+      "sequence_index": 3,
+      "instrument": "hplc",
+      "method": "read",
+      "status": "completed",
+      "parameters": {
+       "_return_bindings": [
+        {
+         "path": "area",
+         "var": "purity"
+        }
+       ]
+      },
+      "outputs": {
+       "result": {
+        "area": 1.5
+       }
+      },
+      "error": null
+     }
+    ]
+   },
+   "expected": {
+    "type": "Optimization",
+    "variables": [
+     "volume",
+     "purity (objective)",
+     "rinsed"
+    ],
+    "rows": [
+     {
+      "row": 1,
+      "status": "completed",
+      "values": [
+       1,
+       0.5,
+       10
+      ]
+     },
+     {
+      "row": 2,
+      "status": "completed",
+      "values": [
+       2,
+       1.5,
+       11
+      ]
+     }
+    ],
+    "deck_version": null,
+    "batch_size": null,
+    "prep": [],
+    "cleanup": []
+   }
   }
  ]
 }

@@ -13,6 +13,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, Layers, Link2, RefreshCw, Repeat, X } from 'lucide-react';
 import { valueText } from './paramTypes';
+import { savedNamesOf } from './returnValues';
 import { besideDock } from './dockSpace';
 
 export type ExpandedStep = {
@@ -28,7 +29,8 @@ export type ExpansionResult = {
   prep: ExpandedStep[];
   sequence: ExpandedStep[];
   cleanup: ExpandedStep[];
-  resolved_links: { name: string; version?: number; body_hash?: string; mode?: string; depth?: number }[];
+  /** Each link followed. `head_version` is the newest saved version, to say when a link runs an older one. */
+  resolved_links: { name: string; version?: number; body_hash?: string; mode?: string; depth?: number; head_version?: number | null }[];
   counts: { prep: number; sequence: number; cleanup: number; total: number };
 };
 
@@ -252,6 +254,7 @@ export function WorkflowMap({ isOpen, onClose, fetchExpansion, spreadsheet, conf
 
       const stepRows = group.steps.map((step, si) => {
         const params = Object.entries(step.params || {}).filter(([k]) => !isInternalParam(k));
+        const saves = savedNamesOf(step);
         return (
           <div
             key={si}
@@ -269,9 +272,12 @@ export function WorkflowMap({ isOpen, onClose, fetchExpansion, spreadsheet, conf
                   {String(step.method || '').replace(/_/g, ' ')}
                 </span>
               </div>
-              {params.length > 0 && (
+              {(params.length > 0 || saves.length > 0) && (
                 <p className="text-[11px] text-gray-500 dark:text-gray-400 font-mono mt-0.5 break-words">
                   {params.map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : valueText(v)}`).join(', ')}
+                  {saves.length > 0 && (
+                    <span title="Saved under this name, over any earlier value of that name" className="text-gray-900 dark:text-white"> → {saves.join(', ')}</span>
+                  )}
                 </p>
               )}
             </div>
@@ -480,12 +486,29 @@ export function WorkflowMap({ isOpen, onClose, fetchExpansion, spreadsheet, conf
                 <> → <strong className="text-gray-900 dark:text-white">{totalCalls}</strong> calls{isExample ? ' (example)' : ''}</>
               )}
             </span>
-            {result.resolved_links.length > 0 && (
-              <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                <Link2 className="w-3.5 h-3.5" />
-                {result.resolved_links.map(l => `${l.name}${l.version ? ` v${l.version}` : ''}`).join(', ')}
-              </span>
-            )}
+            {result.resolved_links.length > 0 && (() => {
+              // One entry per workflow and version, however many steps link it. A link running an
+              // older version than the newest saved is said here, the last thing read before a
+              // run: it is not an error, the pin is doing its job, but the person should know.
+              const links = [...new Map(result.resolved_links.map(l => [`${l.name}@${l.version}`, l])).values()];
+              return (
+                <span className="inline-flex items-center gap-x-1.5 gap-y-1 flex-wrap text-emerald-700 dark:text-emerald-400">
+                  <Link2 className="w-3.5 h-3.5" />
+                  {links.map((l, i) => {
+                    const behind = !!(l.version && l.head_version && l.head_version > l.version);
+                    return (
+                      <span key={`${l.name}@${l.version}`}
+                        title={behind ? `${l.name} has a newer saved version (v${l.head_version}). This run uses v${l.version}.` : undefined}
+                        className={behind ? 'inline-flex items-center gap-1 px-1.5 rounded border bg-amber-50 border-amber-300 text-amber-700 dark:bg-amber-500/20 dark:border-amber-700/40 dark:text-amber-300' : ''}>
+                        {l.name}{l.version ? ` v${l.version}` : ''}
+                        {behind && <span className="font-semibold">· v{l.head_version} saved</span>}
+                        {!behind && i < links.length - 1 ? ',' : ''}
+                      </span>
+                    );
+                  })}
+                </span>
+              );
+            })()}
           </div>
         )}
 

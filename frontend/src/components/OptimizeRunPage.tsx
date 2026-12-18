@@ -1,6 +1,7 @@
 "use client";
 import { unmodifiedSavedWorkflowName } from '@/savedWorkflow';
 import { API_BASE } from '@/config';
+import { canvasWorkflowName } from '@/designerHandoff';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Settings2, Info, Zap, ChevronDown, ChevronRight, Plus, X, ShieldCheck, Lightbulb, Search, Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -430,6 +431,8 @@ export default function OptimizeRunPage({ stage }: { stage?: EmbeddedStage } = {
     const payload = {
         // Editing keeps the queued run's name unless a new one is typed.
         name: editing ? experimentName.trim() : await buildRunName(`${localStorage.getItem('ivoryos_editing_workflow') || 'Optimization'} Run`, experimentName, API_BASE),
+        // Whose steps these are, so a link leading back to it is refused as a loop.
+        canvas: editing ? undefined : canvasWorkflowName() || undefined,
         ...body,
     };
 
