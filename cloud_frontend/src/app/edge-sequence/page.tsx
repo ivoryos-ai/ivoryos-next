@@ -12,6 +12,7 @@ import {
   WorkflowFileMenu,
   generatePythonCode,
   buildSavedBody,
+  activeBlocks,
   flattenSavedBody,
   scanDynamicParams,
   toSequenceBlocks,
@@ -488,7 +489,8 @@ export default function DesignerPage() {
   // Async because every rejection now surfaces as a modal the user has to acknowledge —
   // previously these were alert() calls, which the desktop webview silently swallows.
   const validateSequence = async () => {
-    const allBlocks = [...prepSequence, ...sequence, ...cleanupSequence];
+    // A disabled step is not checked: it is not part of what runs (shared-ui activeBlocks).
+    const allBlocks = [...activeBlocks(prepSequence), ...activeBlocks(sequence), ...activeBlocks(cleanupSequence)];
 
     const emptyHashLocation = findEmptyHashName(allBlocks);
     if (emptyHashLocation) {
@@ -662,7 +664,7 @@ export default function DesignerPage() {
                   hasSteps={sequence.length > 0}
                 />
                 {(() => {
-                  const allBlocks = [...prepSequence, ...sequence, ...cleanupSequence];
+                  const allBlocks = [...activeBlocks(prepSequence), ...activeBlocks(sequence), ...activeBlocks(cleanupSequence)];
                   const hasDynamicParams = allBlocks.some(block => 
                     holdsReference(block.params)
                   );

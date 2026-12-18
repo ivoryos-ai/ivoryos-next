@@ -21,7 +21,7 @@ import {
   expandSpreadsheet,
   resolveFixedBlock,
   toSubmittedStep,
-  toWireBlock, useDocumentTheme, runtimeVarNames, splitRepeatedLinks, mainOnlyLinks,
+  toWireBlock, useDocumentTheme, runtimeVarNames, activeBlocks, splitRepeatedLinks, mainOnlyLinks,
   TrayPicker, guardHint, guardProblem, guardSuggestions, guardsFor, trayForGuards, unitOf, SuggestInput,
   formatReference, referenceStart, rowListVariables, RunConfigError, isRowActive, fitRowsToColumns, declaredChild,
   blankChoicesFor, blankChoiceOf, BlankChoiceField, BlankChoiceOptions, choiceLabels,
@@ -314,12 +314,15 @@ export default function RunWorkflowPage({ mode, stage }: {
             return;
           }
         } else {
-        parsedSeq = JSON.parse(savedSequence!);
+        // The canvas without its disabled steps (shared-ui activeBlocks): they are not run, ask
+        // for no value, and what one would have saved is a column again for the steps that read
+        // it. This page used to read the canvas whole, and so ran them (issue 123).
+        parsedSeq = activeBlocks(JSON.parse(savedSequence!));
 
         const savedPrep = localStorage.getItem('ivoryos_prep_sequence');
         const savedCleanup = localStorage.getItem('ivoryos_cleanup_sequence');
-        if (savedPrep) pSeq = JSON.parse(savedPrep);
-        if (savedCleanup) cSeq = JSON.parse(savedCleanup);
+        if (savedPrep) pSeq = activeBlocks(JSON.parse(savedPrep));
+        if (savedCleanup) cSeq = activeBlocks(JSON.parse(savedCleanup));
 
         // Resolve linked workflows into their real steps *before* this page reads anything from
         // the sequence. Everything below — the #var scan, the per-sample/batch walk in

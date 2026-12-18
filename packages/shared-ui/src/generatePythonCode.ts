@@ -1,6 +1,6 @@
 import type { SequenceBlock } from './WorkflowEditor';
 import {
-  LIBRARY_INSTRUMENT, linkOutputBindings, scanDynamicParams, toSequenceBlocks, workflowOutputs,
+  LIBRARY_INSTRUMENT, activeBlocks, linkOutputBindings, scanDynamicParams, toSequenceBlocks, workflowOutputs,
   type SavedWorkflowBody,
 } from './workflowBody';
 import { wholeReference, withoutReferenceMarks } from './flowControl';
@@ -124,7 +124,9 @@ export function generatePythonCode(
     return fn;
   }
 
-  function genFunctionBody(blocks: SequenceBlock[]): string {
+  function genFunctionBody(all: SequenceBlock[]): string {
+    // A disabled step is not in the script: the script is what a run does.
+    const blocks = activeBlocks(all);
     if (blocks.length === 0) return '    pass\n';
     let body = '';
     let indent = 1;

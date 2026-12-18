@@ -1,0 +1,424 @@
+{
+ "about": "Which steps of one list are switched on. Held by shared-ui activeBlocks (workflowBody.ts, packages/shared-ui/test/disabledSteps.test.mjs), the edge's active_blocks (workflows.py, tests/automated/test_disabled_steps.py) and Cloud's activeSteps (src/lib/agent/workflowScan.js). 'label' only names a step for 'active'.",
+ "cases": [
+  {
+   "name": "a disabled step is left out, the rest keep their order",
+   "steps": [
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "action": "dispense",
+     "disabled": true
+    },
+    {
+     "label": "c",
+     "instrument": "pump",
+     "action": "dispense"
+    }
+   ],
+   "active": [
+    "a",
+    "c"
+   ]
+  },
+  {
+   "name": "nothing disabled",
+   "steps": [
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "if",
+     "instrument": "Flow_Control",
+     "action": "If"
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "end",
+     "instrument": "Flow_Control",
+     "action": "End_If"
+    }
+   ],
+   "active": [
+    "a",
+    "if",
+    "b",
+    "end"
+   ]
+  },
+  {
+   "name": "a disabled If takes its whole block, Else included, through its End_If",
+   "steps": [
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "if",
+     "instrument": "Flow_Control",
+     "action": "If",
+     "disabled": true
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "else",
+     "instrument": "Flow_Control",
+     "action": "Else"
+    },
+    {
+     "label": "c",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "end",
+     "instrument": "Flow_Control",
+     "action": "End_If"
+    },
+    {
+     "label": "d",
+     "instrument": "pump",
+     "action": "dispense"
+    }
+   ],
+   "active": [
+    "a",
+    "d"
+   ]
+  },
+  {
+   "name": "a disabled While takes its block, an If inside it included",
+   "steps": [
+    {
+     "label": "while",
+     "instrument": "Flow_Control",
+     "action": "While",
+     "disabled": true
+    },
+    {
+     "label": "if",
+     "instrument": "Flow_Control",
+     "action": "If"
+    },
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "endif",
+     "instrument": "Flow_Control",
+     "action": "End_If"
+    },
+    {
+     "label": "endwhile",
+     "instrument": "Flow_Control",
+     "action": "End_While"
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "action": "dispense"
+    }
+   ],
+   "active": [
+    "b"
+   ]
+  },
+  {
+   "name": "a disabled If inside another takes only its own block",
+   "steps": [
+    {
+     "label": "outer",
+     "instrument": "Flow_Control",
+     "action": "If"
+    },
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "inner",
+     "instrument": "Flow_Control",
+     "action": "If",
+     "disabled": true
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "inner end",
+     "instrument": "Flow_Control",
+     "action": "End_If"
+    },
+    {
+     "label": "c",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "outer end",
+     "instrument": "Flow_Control",
+     "action": "End_If"
+    }
+   ],
+   "active": [
+    "outer",
+    "a",
+    "c",
+    "outer end"
+   ]
+  },
+  {
+   "name": "the End that closes a disabled If is its own, not an inner one's",
+   "steps": [
+    {
+     "label": "outer",
+     "instrument": "Flow_Control",
+     "action": "If",
+     "disabled": true
+    },
+    {
+     "label": "inner",
+     "instrument": "Flow_Control",
+     "action": "If"
+    },
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "inner end",
+     "instrument": "Flow_Control",
+     "action": "End_If"
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "outer end",
+     "instrument": "Flow_Control",
+     "action": "End_If"
+    },
+    {
+     "label": "c",
+     "instrument": "pump",
+     "action": "dispense"
+    }
+   ],
+   "active": [
+    "c"
+   ]
+  },
+  {
+   "name": "an Else or an End is not switched off by itself: the flag on one is ignored",
+   "steps": [
+    {
+     "label": "if",
+     "instrument": "Flow_Control",
+     "action": "If"
+    },
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "else",
+     "instrument": "Flow_Control",
+     "action": "Else",
+     "disabled": true
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "end",
+     "instrument": "Flow_Control",
+     "action": "End_If",
+     "disabled": true
+    },
+    {
+     "label": "while",
+     "instrument": "Flow_Control",
+     "action": "While"
+    },
+    {
+     "label": "endwhile",
+     "instrument": "Flow_Control",
+     "action": "End_While",
+     "disabled": true
+    }
+   ],
+   "active": [
+    "if",
+    "a",
+    "else",
+    "b",
+    "end",
+    "while",
+    "endwhile"
+   ]
+  },
+  {
+   "name": "a disabled If that nothing closes is only itself",
+   "steps": [
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "if",
+     "instrument": "Flow_Control",
+     "action": "If",
+     "disabled": true
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "action": "dispense"
+    }
+   ],
+   "active": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "name": "a step switched off inside a block that is switched on",
+   "steps": [
+    {
+     "label": "if",
+     "instrument": "Flow_Control",
+     "action": "If"
+    },
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense",
+     "disabled": true
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "end",
+     "instrument": "Flow_Control",
+     "action": "End_If"
+    }
+   ],
+   "active": [
+    "if",
+    "b",
+    "end"
+   ]
+  },
+  {
+   "name": "the canvas's own spelling (isHidden, method) and 'Flow Control' count too",
+   "steps": [
+    {
+     "label": "a",
+     "instrument": "pump",
+     "method": "dispense",
+     "isHidden": true
+    },
+    {
+     "label": "if",
+     "instrument": "Flow Control",
+     "method": "If",
+     "isHidden": true
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "method": "dispense"
+    },
+    {
+     "label": "end",
+     "instrument": "Flow Control",
+     "method": "End_If"
+    },
+    {
+     "label": "c",
+     "instrument": "pump",
+     "method": "dispense"
+    }
+   ],
+   "active": [
+    "c"
+   ]
+  },
+  {
+   "name": "an instrument's own method called If is an ordinary step",
+   "steps": [
+    {
+     "label": "if",
+     "instrument": "sorter",
+     "action": "If",
+     "disabled": true
+    },
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense"
+    },
+    {
+     "label": "stray end",
+     "instrument": "Flow_Control",
+     "action": "End_If"
+    }
+   ],
+   "active": [
+    "a",
+    "stray end"
+   ]
+  },
+  {
+   "name": "disabled: false is switched on",
+   "steps": [
+    {
+     "label": "a",
+     "instrument": "pump",
+     "action": "dispense",
+     "disabled": false
+    },
+    {
+     "label": "b",
+     "instrument": "pump",
+     "action": "dispense"
+    }
+   ],
+   "active": [
+    "a",
+    "b"
+   ]
+  }
+ ]
+}

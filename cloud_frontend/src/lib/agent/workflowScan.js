@@ -3,7 +3,34 @@
 // the TypeScript originals in packages/shared-ui/src/workflowBody.ts (scanDynamicParams,
 // scanReturnVars). Same rules: an arg whose value is "#name" is an input, a `return` (or
 // `returnVar`) is a comma list of outputs, and `return_bindings` name outputs too.
-const stepsOf = (body) => ['prep', 'script', 'sequence', 'cleanup'].flatMap((k) => (Array.isArray(body?.[k]) ? body[k] : []));
+//
+// A disabled step (`disabled: true`) is not part of the workflow: it asks for nothing and saves
+// nothing, and a disabled If or While takes its block with it, through the matching End. The same
+// rule as `activeBlocks` there and `active_blocks` on the edge (workflows.py).
+const END = { If: 'End_If', While: 'End_While' };
+const flow = (s) => (s && (s.instrument === 'Flow_Control' || s.instrument === 'Flow Control') ? String(s.method || s.action || '') : '');
+
+function activeSteps(steps) {
+  const out = [];
+  for (let i = 0; i < steps.length; i++) {
+    const method = flow(steps[i]);
+    const off = steps[i] && (steps[i].disabled || steps[i].isHidden) && !['Else', 'End_If', 'End_While'].includes(method);
+    if (!off) { out.push(steps[i]); continue; }
+    if (!END[method]) continue;
+    let depth = 0;
+    for (let j = i + 1; j < steps.length; j++) {
+      const m = flow(steps[j]);
+      if (m === method) depth++;
+      else if (m === END[method]) {
+        if (depth === 0) { i = j; break; }
+        depth--;
+      }
+    }
+  }
+  return out;
+}
+
+const stepsOf = (body) => ['prep', 'script', 'sequence', 'cleanup'].flatMap((k) => (Array.isArray(body?.[k]) ? activeSteps(body[k]) : []));
 
 function walk(value, found) {
   if (typeof value === 'string') {
@@ -31,4 +58,4 @@ function scanReturnVars(body) {
   return out;
 }
 
-module.exports = { scanDynamicParams, scanReturnVars };
+module.exports = { scanDynamicParams, scanReturnVars, activeSteps };

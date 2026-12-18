@@ -24,8 +24,12 @@
  * - **A list `return` on an instrument step** saved the result's elements by position, which is
  *   `return_bindings` with paths "0", "1", ... here. It reached the Designer as a list and stopped
  *   the page drawing at all (`returnVar.split is not a function`).
- * - **A disabled step** is left out: this version does not keep a step's disabled state when the
- *   workflow is saved, so imported as disabled it would run after the first save.
+ * - **A disabled step** (`disabled: true`, the key this version saves too) stays, disabled. As in
+ *   the old runner, it reads nothing and saves nothing: a name only it would have saved is one the
+ *   steps after it need from somewhere else, so a condition reading it gets its Set variable step
+ *   (above) and the run asks for it. The old designer never disables an If, While or Repeat row;
+ *   on an opening one the flag is carried over, and here that switches the whole block off
+ *   (workflowBody.ts `activeBlocks`); on an Else or an End it is dropped.
  *
  * Mirrored by `toEdgeBlocks` in desktop/src/hubCatalog.js (Hub templates). Both are held to
  * tests/fixtures/legacy_steps.json.
@@ -51,17 +55,19 @@ type Report = {
   workflows: Map<string, LegacyWorkflowBody>;
   counters: string[];
   copied: string[];
-  disabled: number;
   unmatched: number;
   unclosed: number;
 };
 
 const LEGACY_INSTRUMENTS = new Set(['wait', 'pause', 'input', 'comment', 'variable', 'math_variable', 'if', 'while', 'repeat', 'workflows']);
 
-/** A step only the original IvoryOS writes: one of its built-ins, a list return, or a disabled flag. */
+/**
+ * A step only the original IvoryOS writes: one of its built-ins, or a list return. Not `disabled`:
+ * this version saves that too, and a workflow of its own taken for an old one lost the step.
+ */
 export function isLegacyStep(step: any): boolean {
   return !!step && typeof step === 'object'
-    && (LEGACY_INSTRUMENTS.has(String(step.instrument || '')) || Array.isArray(step.return) || step.disabled === true);
+    && (LEGACY_INSTRUMENTS.has(String(step.instrument || '')) || Array.isArray(step.return));
 }
 
 /** An exported workflow of the original IvoryOS's: its phases sit under `script_dict`. */
@@ -70,7 +76,7 @@ export const isLegacyWorkflow = (json: any): boolean => !!json && typeof json ==
 function newReport(source: unknown): Report {
   // Every word in the workflow, so a loop counter is a name it does not already use.
   const taken = new Set<string>(JSON.stringify(source ?? null).match(/[A-Za-z_]\w*/g) || []);
-  return { taken, workflows: new Map(), counters: [], copied: [], disabled: 0, unmatched: 0, unclosed: 0 };
+  return { taken, workflows: new Map(), counters: [], copied: [], unmatched: 0, unclosed: 0 };
 }
 
 function freshName(base: string, report: Report): string {
@@ -145,16 +151,18 @@ function convert(steps: any, saved: Set<string>, report: Report): Step[] {
 
   for (const step of Array.isArray(steps) ? steps : []) {
     if (!step || typeof step !== 'object') { out.push(step); continue; }
-    if (step.disabled === true) { report.disabled += 1; continue; }
+    // A disabled step is kept, disabled: it reads nothing first and saves nothing.
+    const off = step.disabled === true;
+    const kept = (converted: Step): Step => (off ? { ...converted, disabled: true } : converted);
     const instrument = String(step.instrument || '');
     const action = String(step.action ?? step.method ?? '');
     const batch = !!(step.batch_action ?? step.isBatchAction);
 
     if (instrument === 'repeat' && action === 'repeat') {
       const count = repeatCount(step.args?.statement);
-      readFirst(count.names, batch);
+      if (!off) readFirst(count.names, batch);
       const counter = freshName('repeat_i', report);
-      out.push(setVariable(counter, '0', 'int', batch), flow('While', { condition: `${counter} < ${count.text}` }, batch));
+      out.push(kept(setVariable(counter, '0', 'int', batch)), kept(flow('While', { condition: `${counter} < ${count.text}` }, batch)));
       saved.add(counter);
       report.counters.push(counter);
       loops.push({ counter, batch });
@@ -177,20 +185,22 @@ function convert(steps: any, saved: Set<string>, report: Report): Step[] {
       }
       const outputs = legacyOutputs(step);
       const renamed = outputs.filter(([inside, outside]) => inside !== outside).map(([path, v]) => ({ path, var: v }));
-      outputs.forEach(([, outside]) => saved.add(outside));
-      out.push({
+      if (!off) outputs.forEach(([, outside]) => saved.add(outside));
+      out.push(kept({
         instrument: LIBRARY, action: name, args: { ...(step.args || {}) }, arg_types: {},
         return: '', ...(renamed.length ? { return_bindings: renamed } : {}),
         ref: { name, mode: 'latest' }, batch_action: batch,
-      });
+      }));
       continue;
     }
 
     const builtIn = fromLegacyBuiltIn(step);
     if (builtIn) {
-      readFirst(legacyNamesRead(step), batch);
-      out.push({ ...builtIn, return: '', batch_action: batch });
-      if (builtIn.args.variable_name) saved.add(String(builtIn.args.variable_name));
+      // An Else or an End is not switched off by itself.
+      const skipped = off && !['Else', 'End_If', 'End_While'].includes(builtIn.action);
+      if (!skipped) readFirst(legacyNamesRead(step), batch);
+      out.push({ ...builtIn, return: '', batch_action: batch, ...(skipped ? { disabled: true } : {}) });
+      if (!skipped && builtIn.args.variable_name) saved.add(String(builtIn.args.variable_name));
       continue;
     }
 
@@ -206,7 +216,7 @@ function convert(steps: any, saved: Set<string>, report: Report): Step[] {
         ...(bindings.length && !step.return_bindings ? { return_bindings: bindings } : {}),
       };
     }
-    namesSaved(converted).forEach(name => saved.add(name));
+    if (!off) namesSaved(converted).forEach(name => saved.add(name));
     out.push(converted);
   }
 
@@ -231,9 +241,6 @@ function notesOf(report: Report): string[] {
   if (report.copied.length) {
     const names = report.copied;
     notes.push(`A condition or calculation reads ${listed(names.map(n => `#${n}`))}, filled in when the run starts. Conditions here name a variable without #, so a Set variable step now reads ${names.length === 1 ? 'it' : 'each'} first (${names[0]} = #${names[0]}).`);
-  }
-  if (report.disabled) {
-    notes.push(`${report.disabled === 1 ? 'A disabled step was' : `${report.disabled} disabled steps were`} left out.`);
   }
   if (report.unmatched) {
     notes.push(`${report.unmatched === 1 ? 'An End repeat' : `${report.unmatched} End repeat steps`} with no Repeat before ${report.unmatched === 1 ? 'it was' : 'them were'} left out.`);

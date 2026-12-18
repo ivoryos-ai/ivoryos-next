@@ -387,7 +387,7 @@ function repeatCount(statement) {
  * to the same fixture): a repeat loop is a While loop with a counter of its own, a `#name` an
  * expression reads by name that nothing earlier saved is read first by a Set variable step, a
  * reused workflow's step is a link to the saved workflow of its name, a list `return` is pointers
- * by position, and a disabled step is left out. `saved` is what earlier steps saved, `taken` every
+ * by position, and a disabled step stays, disabled, reading and saving nothing. `saved` is what earlier steps saved, `taken` every
  * name the workflow uses.
  */
 function convertLegacy(blocks, saved, taken) {
@@ -415,15 +415,16 @@ function convertLegacy(blocks, saved, taken) {
 
     for (const b of Array.isArray(blocks) ? blocks : []) {
         if (!b || typeof b !== 'object') continue;
-        if (b.disabled === true) continue;
+        const off = b.disabled === true;
+        const kept = (converted) => (off ? { ...converted, disabled: true } : converted);
         const instrument = String(b.instrument || '');
         const action = String(b.action ?? b.method ?? '');
         const batch = !!(b.batch_action ?? b.isBatchAction);
         if (instrument === 'repeat' && action === 'repeat') {
             const count = repeatCount(b.args && b.args.statement);
-            readFirst(count.names, batch);
+            if (!off) readFirst(count.names, batch);
             const counter = fresh('repeat_i');
-            out.push(setVariable(counter, '0', 'int', batch), flow('While', { condition: `${counter} < ${count.text}` }, batch));
+            out.push(kept(setVariable(counter, '0', 'int', batch)), kept(flow('While', { condition: `${counter} < ${count.text}` }, batch)));
             saved.add(counter);
             loops.push({ counter, batch });
             continue;
@@ -436,19 +437,21 @@ function convertLegacy(blocks, saved, taken) {
         if (instrument === 'workflows' && Array.isArray(b.workflow)) {
             const outputs = legacyOutputs(b);
             const renamed = outputs.filter(([inside, outside]) => inside !== outside).map(([path, v]) => ({ path, var: v }));
-            outputs.forEach(([, outside]) => saved.add(outside));
-            out.push({
+            if (!off) outputs.forEach(([, outside]) => saved.add(outside));
+            out.push(kept({
                 instrument: LIBRARY, action, args: { ...(b.args || {}) }, arg_types: {},
                 return: '', ...(renamed.length ? { return_bindings: renamed } : {}),
                 ref: { name: action, mode: 'latest' }, batch_action: batch,
-            });
+            }));
             continue;
         }
         const builtIn = builtInStep(b);
         if (builtIn) {
-            readFirst(legacyNamesRead(b), batch);
-            out.push({ ...builtIn, return: '', batch_action: batch });
-            if (builtIn.args.variable_name) saved.add(String(builtIn.args.variable_name));
+            // An Else or an End is not switched off by itself.
+            const skipped = off && !['Else', 'End_If', 'End_While'].includes(builtIn.action);
+            if (!skipped) readFirst(legacyNamesRead(b), batch);
+            out.push({ ...builtIn, return: '', batch_action: batch, ...(skipped ? { disabled: true } : {}) });
+            if (!skipped && builtIn.args.variable_name) saved.add(String(builtIn.args.variable_name));
             continue;
         }
         let converted = b;
@@ -460,7 +463,7 @@ function convertLegacy(blocks, saved, taken) {
         const names = Array.isArray(bindings) && bindings.length
             ? bindings.map((x) => String((x && x.var) || '').trim())
             : String(converted.return ?? converted.returnVar ?? '').split(',').map((n) => n.trim());
-        names.filter(Boolean).forEach((name) => saved.add(name));
+        if (!off) names.filter(Boolean).forEach((name) => saved.add(name));
         out.push(converted);
     }
     for (const loop of loops.reverse()) {
@@ -484,6 +487,8 @@ function toEdgeBlocks(blocks) {
             ...(b && (b.return_bindings || b.returnBindings) ? { return_bindings: b.return_bindings || b.returnBindings } : {}),
             ...(b && b.ref ? { ref: b.ref } : {}),
             batch_action: !!(b && (b.batch_action ?? b.isBatchAction)),
+            // Saved as the edge saves it (workflows.py active_blocks): kept, and never run.
+            ...(b && b.disabled === true ? { disabled: true } : {}),
         };
     });
 }

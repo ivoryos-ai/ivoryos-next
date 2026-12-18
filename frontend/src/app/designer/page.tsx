@@ -25,7 +25,7 @@ import {
   chooseDialog,
   confirmDialog,
   notify,
-  promptDialog, useDocumentTheme, FLOW_CONTROL_PALETTE, runtimeVarNames, mainOnlyLink,
+  promptDialog, useDocumentTheme, FLOW_CONTROL_PALETTE, runtimeVarNames, mainOnlyLink, activeBlocks,
   blankChoiceOf, isTextType, fromLegacyWorkflow, isLegacyWorkflow, LIBRARY_INSTRUMENT, returnText,
   type LegacyWorkflowBody } from '@ivoryos/shared-ui';
 import { isNumericType, containerProblem, WorkflowPeek, LinkNotice, countLinked, loopPath, describeUsers, type LinkUser } from '@ivoryos/shared-ui';
@@ -642,6 +642,15 @@ export default function DesignerPage() {
   // (shared-ui runtimeVarNames). `blocks` arrive in run order, prep through cleanup.
   const getLiveInputVars = (blocks: SequenceBlock[]): Set<string> => runtimeVarNames([], blocks, []);
 
+  // What a run of this canvas is made of: its steps without the disabled ones (shared-ui
+  // activeBlocks). Everything that decides about a run reads these, never the lists themselves:
+  // what is checked, whether the header offers Run or Configure, and what Run sends. So a disabled
+  // step's empty field holds nothing back, and a name a disabled step would have saved is, for the
+  // steps that read it, a value to fill in on Configure.
+  const runPrep = activeBlocks(prepSequence);
+  const runMain = activeBlocks(sequence);
+  const runCleanup = activeBlocks(cleanupSequence);
+
   // The `#names` this sequence still needs a value for before it can run, i.e. whether the
   // header offers Run or Configure. It has to agree with what the Configure page will then ask
   // for, or Run dispatches a sequence that fails on an unresolved '#name' mid-run, and Configure
@@ -714,7 +723,7 @@ export default function DesignerPage() {
       return false;
     }
 
-    const allBlocks = [...prepSequence, ...sequence, ...cleanupSequence];
+    const allBlocks = [...runPrep, ...runMain, ...runCleanup];
 
     const emptyHashLocation = findEmptyHashName(allBlocks);
     if (emptyHashLocation) {
@@ -770,7 +779,7 @@ export default function DesignerPage() {
 
   const runSequence = async () => {
     if (!await validateSequence()) return;
-    if (prepSequence.length === 0 && sequence.length === 0 && cleanupSequence.length === 0) return;
+    if (runPrep.length === 0 && runMain.length === 0 && runCleanup.length === 0) return;
 
 
 
@@ -799,9 +808,9 @@ export default function DesignerPage() {
         canvas: currentWorkflowName || undefined,
         // workflow_name lets the edge time runs of a saved workflow (runtime.py).
         parameters: { type: 'Sequence', ...(unmodifiedSavedWorkflowName() ? { workflow_name: unmodifiedSavedWorkflowName() } : {}) },
-        prep: prepSequence.filter(b => !b.isHidden).map(blockToPayload),
-        sequence: sequence.filter(b => !b.isHidden).map(blockToPayload),
-        cleanup: cleanupSequence.filter(b => !b.isHidden).map(blockToPayload)
+        prep: runPrep.map(blockToPayload),
+        sequence: runMain.map(blockToPayload),
+        cleanup: runCleanup.map(blockToPayload)
       };
 
       const res = await fetch(`${API_BASE}/api/queue/runs`, {
@@ -954,15 +963,15 @@ export default function DesignerPage() {
                     hasSteps={sequence.length > 0}
                   />
                   {(() => {
-                    const allBlocks = [...prepSequence, ...sequence, ...cleanupSequence];
+                    const allBlocks = [...runPrep, ...runMain, ...runCleanup];
                     const hasDynamicParams = findUnresolvedVars(allBlocks).size > 0;
-                    const hasNoSteps = prepSequence.length === 0 && sequence.length === 0 && cleanupSequence.length === 0;
+                    const hasNoSteps = allBlocks.length === 0;
                     return (
                       <>
                         <button
                           onClick={async () => {
                             if (!await validateSequence()) return;
-                            if (sequence.length === 0 && (prepSequence.length > 0 || cleanupSequence.length > 0)) {
+                            if (runMain.length === 0 && (runPrep.length > 0 || runCleanup.length > 0)) {
                               if (!await confirmDialog("There are no steps in the Main Workflow — only Prep and Cleanup will run.", {
                                 title: 'Run anyway?',
                                 confirmLabel: 'Run',
@@ -991,7 +1000,7 @@ export default function DesignerPage() {
                           {hasDynamicParams ? <Settings2 className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                           <span className="hidden @xl:inline">{hasDynamicParams ? 'Configure' : (hasPendingRuns ? 'Add to Queue' : 'Run')}</span>
                         </button>
-                        {hasDynamicParams && sequence.some(s => s.returnVar) && (
+                        {hasDynamicParams && runMain.some(s => s.returnVar) && (
                           <a
                             href={withBase('/optimize')}
                             title="Optimize this workflow's #variables"

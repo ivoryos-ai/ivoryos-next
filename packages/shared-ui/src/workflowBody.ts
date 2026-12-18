@@ -44,6 +44,93 @@ export function newBlockId(): string {
   return `block-${Date.now()}-${blockCounter}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+// --- disabled steps -----------------------------------------------------------------------------
+
+/**
+ * A step switched off with "Disable step": `isHidden` on the canvas, `disabled` in the saved JSON
+ * (the key IvoryOS Classic uses).
+ *
+ * A disabled step is not part of the workflow until it is switched on again. It is kept, saved and
+ * shown, and nothing else sees it: no run, no preview, no `#name` scan, no validation, no list of
+ * what the workflow saves. So a `#name` only a disabled step reads asks for nothing, and a name a
+ * disabled step would have saved is, to the steps after it, a name nothing saves: an input to fill
+ * in (issue 123). Every reader gets that from `activeBlocks`; none decides it for itself. Once,
+ * Iterate and Optimize used to read the canvas whole and run the step someone had switched off.
+ *
+ * A disabled If or While takes its whole block with it, through the matching End: the steps
+ * inside cannot run without the test that guards them, and an End left behind matches nothing. An
+ * Else or an End is not switched off by itself; the flag on one is ignored. The edge applies the
+ * same rule to whatever it is sent (workflows.py `active_blocks`), and both are held to
+ * tests/fixtures/disabled_steps.json.
+ */
+export const isDisabledStep = (block: any): boolean => !!(block?.isHidden || block?.disabled);
+
+const CONSTRUCT_END: Record<string, string> = { If: 'End_If', While: 'End_While' };
+const stepMethod = (block: any): string => String(block?.method ?? block?.action ?? '');
+const flowMethod = (block: any): string => (isFlowControlInstrument(block?.instrument) ? stepMethod(block) : '');
+
+/** The index of the End that closes the If or While at `index`, or -1 when nothing does. */
+export function constructEnd(blocks: any[], index: number): number {
+  const opener = flowMethod(blocks[index]);
+  const closer = CONSTRUCT_END[opener];
+  if (!closer) return -1;
+  let depth = 0;
+  for (let i = index + 1; i < blocks.length; i++) {
+    const method = flowMethod(blocks[i]);
+    if (method === opener) depth++;
+    else if (method === closer) {
+      if (depth === 0) return i;
+      depth--;
+    }
+  }
+  return -1;
+}
+
+/** The index of the If or While that the Else or End at `index` belongs to, or -1. */
+export function constructStart(blocks: any[], index: number): number {
+  const method = flowMethod(blocks[index]);
+  const opener = method === 'End_While' ? 'While' : method === 'Else' || method === 'End_If' ? 'If' : '';
+  if (!opener) return -1;
+  const closer = CONSTRUCT_END[opener];
+  let depth = 0;
+  for (let i = index - 1; i >= 0; i--) {
+    const m = flowMethod(blocks[i]);
+    if (m === closer) depth++;
+    else if (m === opener) {
+      if (depth === 0) return i;
+      depth--;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Which steps of one list are off, and because of which step: `index -> index of the step whose
+ * flag switches it off` (itself, or the If or While around it). The editor dims by the keys and
+ * sends an Enable to the value.
+ */
+export function disabledBy(blocks: any[] | undefined): Map<number, number> {
+  const list = blocks || [];
+  const off = new Map<number, number>();
+  let i = 0;
+  while (i < list.length) {
+    const method = flowMethod(list[i]);
+    if (!isDisabledStep(list[i]) || method === 'Else' || method === 'End_If' || method === 'End_While') { i += 1; continue; }
+    const end = CONSTRUCT_END[method] ? constructEnd(list, i) : -1;
+    const last = end === -1 ? i : end;
+    for (let j = i; j <= last; j++) off.set(j, i);
+    i = last + 1;
+  }
+  return off;
+}
+
+/** The steps of one list that are switched on, in order: what runs, and what every scan reads. */
+export function activeBlocks<T>(blocks: T[] | undefined | null): T[] {
+  const list = blocks || [];
+  const off = disabledBy(list);
+  return off.size ? list.filter((_, index) => !off.has(index)) : list;
+}
+
 function lookupSchema(instruments: any, instrument: string, method: string): any {
   const found = instruments?.[instrument]?.[method];
   if (found) return found;
@@ -75,6 +162,7 @@ export function toSequenceBlock(saved: SavedBlock, instruments: any = {}): Seque
       : {}),
     isExpanded: false,
     isBatchAction: !!(saved.batch_action ?? saved.isBatchAction),
+    ...(isDisabledStep(saved) ? { isHidden: true } : {}),
     ...(saved.ref ? { ref: saved.ref } : {}),
     ...(saved.group ? { group: saved.group } : {}),
   };
@@ -161,6 +249,8 @@ export function toSavedBlock(block: SequenceBlock, index: number): SavedBlock {
     ...(block.returnBindings?.length ? { return_bindings: block.returnBindings } : {}),
     batch_action: !!block.isBatchAction,
     consolidate_batch_args: false,
+    // Written only when set, so a workflow with nothing switched off saves byte for byte as before.
+    ...(block.isHidden ? { disabled: true } : {}),
     // Reuse provenance has to survive the round trip: `ref` is what makes a link resolve to a
     // specific saved version at run time, and `copied_from` is what lets the Designer tell the user
     // their copy has fallen behind its source.
@@ -199,6 +289,21 @@ export function flattenSavedBody(body: SavedWorkflowBody | undefined): SavedBloc
   ];
 }
 
+/** The steps of a saved body that are switched on, phase by phase (a construct never spans two). */
+function activeBody(body: SavedWorkflowBody | undefined): { prep: SavedBlock[]; script: SavedBlock[]; cleanup: SavedBlock[] } {
+  return {
+    prep: activeBlocks(body?.prep),
+    script: activeBlocks(body?.script || body?.sequence),
+    cleanup: activeBlocks(body?.cleanup),
+  };
+}
+
+/** Every switched-on step of a saved body in execution order: what a scan of it reads. */
+export function activeSavedSteps(body: SavedWorkflowBody | undefined): SavedBlock[] {
+  const { prep, script, cleanup } = activeBody(body);
+  return [...prep, ...script, ...cleanup];
+}
+
 /**
  * `#var` placeholders a saved body exposes for its caller to fill in.
  *
@@ -230,9 +335,9 @@ export function scanDynamicParams(
       if (linkedOutputs) savedStepNames(b, linkedOutputs).forEach(n => saved.add(n));
     });
   };
-  read(flattenSavedBody(body));
+  read(activeSavedSteps(body));
   // Used as a step only its main steps run, so a name its prep saves has to be given then.
-  if (linkedOutputs) read(body?.script || body?.sequence || []);
+  if (linkedOutputs) read(activeBody(body).script);
   return params;
 }
 
@@ -273,7 +378,7 @@ export function linkRenames(b: any): Record<string, string> {
  */
 export function scanLiveInputVars(body: SavedWorkflowBody | undefined): Set<string> {
   const names = new Set<string>();
-  flattenSavedBody(body).forEach((b: any) => {
+  activeSavedSteps(body).forEach((b: any) => {
     const instrument = b.instrument || '';
     const method = b.action || b.method || '';
     const isUserInput = (instrument === 'Flow_Control' || instrument === 'Flow Control') && method === 'User_Input';
@@ -296,7 +401,7 @@ export function scanLiveInputVars(body: SavedWorkflowBody | undefined): Set<stri
  */
 export function scanReturnVars(body: SavedWorkflowBody | undefined): string[] {
   const names: string[] = [];
-  flattenSavedBody(body).forEach((b: any) => {
+  activeSavedSteps(body).forEach((b: any) => {
     String(b.return || b.returnVar || '')
       .split(',')
       .map((n: string) => n.trim())
@@ -390,6 +495,7 @@ export type DiffStep = {
   returnVar: string;
   returnBindings: { path: string; var: string }[];
   batch: boolean;
+  disabled: boolean;
 };
 
 export type StepChange = { key: string; from: any; to: any };
@@ -407,6 +513,7 @@ export function toDiffStep(block: any): DiffStep {
     returnVar: String(block.return ?? block.returnVar ?? ''),
     returnBindings: block.return_bindings ?? block.returnBindings ?? [],
     batch: !!(block.batch_action ?? block.isBatchAction),
+    disabled: isDisabledStep(block),
   };
 }
 
@@ -436,6 +543,9 @@ function changesBetween(before: DiffStep, after: DiffStep): StepChange[] {
       from: before.batch ? 'once per batch' : 'once per row',
       to: after.batch ? 'once per batch' : 'once per row',
     });
+  }
+  if (before.disabled !== after.disabled) {
+    changes.push({ key: 'step', from: before.disabled ? 'disabled' : 'enabled', to: after.disabled ? 'disabled' : 'enabled' });
   }
   return changes;
 }
@@ -537,7 +647,8 @@ export function runtimeVarNames(prep: any[], main: any[], cleanup: any[]): Set<s
       Object.entries(o).forEach(([k, v]) => { if (!k.startsWith('_')) reads(v, out); });
     }
   };
-  for (const b of [...(prep || []), ...(main || []), ...(cleanup || [])]) {
+  // A disabled step saves nothing, so a name only it would have saved is an input again.
+  for (const b of [...activeBlocks(prep), ...activeBlocks(main), ...activeBlocks(cleanup)]) {
     const names: string[] = [];
     // A Set variable's expression reads names without the '#' (`i + 1`), which count too.
     if (isSetVariable(b)) names.push(...setVariableReads(b?.params));
@@ -574,7 +685,7 @@ export function workflowOutputs(
   const add = (name: string, leaf?: OutputLeaf) => {
     if (name && !out.some(o => o.path === name)) out.push({ path: name, type: leaf?.type || 'Any', numeric: leaf ? !!leaf.numeric : true });
   };
-  (body?.script || body?.sequence || []).forEach((b: any) => {
+  activeBody(body).script.forEach((b: any) => {
     const leaves = leavesOf(String(b.instrument || ''), String(b.action || b.method || '')) || [];
     if (b.instrument === LIBRARY_INSTRUMENT && leaves.length) {
       const renames = linkRenames(b);

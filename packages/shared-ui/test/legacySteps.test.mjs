@@ -58,6 +58,7 @@ test('a Classic export: workflows it reuses come first, each converted, and what
     'outer {}',
     'Set_Variable {"variable_name":"repeat_i","value":"repeat_i + 1","type":"int"}',
     'End_While {}',
+    'prime {}',
     'Set_Variable {"variable_name":"limit","value":"#limit","type":"auto"}',
     'If {"condition":"limit > m"}',
     'End_If {}',
@@ -69,10 +70,44 @@ test('a Classic export: workflows it reuses come first, each converted, and what
   assert.deepEqual([outer.script[0].instrument, outer.script[0].ref], ['Library Workflows', { name: 'inner', mode: 'latest' }]);
   assert.equal(imported.script[2].return_bindings, undefined);
   assert.deepEqual(inner.script.map(s => s.return), ['mass']);
-  assert.equal(imported.notes.length, 3);
+  // The disabled step is still there, still disabled, and nothing is said: nothing changed.
+  assert.deepEqual(imported.script.filter(s => s.disabled).map(s => s.action), ['prime']);
+  assert.equal(imported.notes.length, 2);
   assert.match(imported.notes[0], /While loop counting with repeat_i/);
   assert.match(imported.notes[1], /#limit/);
-  assert.match(imported.notes[2], /disabled step was left out/);
+});
+
+test('only an opening step carries a disabled flag: an Else or an End is never switched off', () => {
+  const off = { disabled: true };
+  const steps = fromLegacySteps([
+    { instrument: 'if', action: 'if', args: { statement: 'True' }, ...off },
+    { instrument: 'if', action: 'else', args: {}, ...off },
+    { instrument: 'if', action: 'endif', args: {}, ...off },
+    { instrument: 'repeat', action: 'repeat', args: { statement: 2 }, ...off },
+    { instrument: 'repeat', action: 'endrepeat', args: {}, ...off },
+    { instrument: 'comment', action: 'comment', args: { statement: 'on' } },
+  ]);
+  assert.deepEqual(steps.map(s => [s.action, !!s.disabled]), [
+    ['If', true], ['Else', false], ['End_If', false],
+    // A disabled Repeat: its counter and its While are off, which switches the loop off whole.
+    ['Set_Variable', true], ['While', true], ['Set_Variable', false], ['End_While', false],
+    ['Comment', false],
+  ]);
+});
+
+test('a workflow of this version with a disabled step is not taken for a Classic one', () => {
+  // `disabled` is this version's key too. Read as Classic's, the step was converted away on load.
+  const saved = [
+    { instrument: 'pump', action: 'prime', args: {}, return: '', disabled: true },
+    { instrument: 'pump', action: 'rinse', args: {}, return: '' },
+  ];
+  assert.deepEqual(toSequenceBlocks(saved, {}).map(b => [b.method, !!b.isHidden]), [['prime', true], ['rinse', false]]);
+  // And a Classic list of steps keeps its disabled step through the same door.
+  const classicSteps = [
+    { instrument: 'deck.pump', action: 'prime', args: {}, disabled: true },
+    { instrument: 'wait', action: 'wait', args: { statement: 1 } },
+  ];
+  assert.deepEqual(toSequenceBlocks(classicSteps, {}).map(b => [b.method, !!b.isHidden]), [['prime', true], ['Sleep', false]]);
 });
 
 test('a reused workflow renamed in its step hands its value back under the new name', () => {

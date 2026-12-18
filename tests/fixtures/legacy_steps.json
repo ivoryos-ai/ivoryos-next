@@ -251,13 +251,59 @@
       ]
     },
     {
-      "name": "a disabled step is left out",
+      "name": "a disabled step stays, disabled",
       "legacy": [
         { "instrument": "deck.pump", "action": "prime", "args": {}, "disabled": true },
+        { "instrument": "wait", "action": "wait", "args": { "statement": 2 }, "disabled": true },
         { "instrument": "comment", "action": "comment", "args": { "statement": "kept" } }
       ],
       "expected": [
+        { "instrument": "deck.pump", "action": "prime", "args": {}, "disabled": true },
+        { "instrument": "Flow_Control", "action": "Sleep", "args": { "duration_seconds": 2 }, "disabled": true },
         { "instrument": "Flow_Control", "action": "Comment", "args": { "message": "kept" }, "batch_action": false }
+      ]
+    },
+    {
+      "name": "what a disabled step would have saved is asked for again by the condition that reads it",
+      "legacy": [
+        { "instrument": "deck.balance", "action": "weigh", "args": {}, "return": "mass", "disabled": true },
+        { "instrument": "if", "action": "if", "args": { "statement": "#mass > 1" } },
+        { "instrument": "if", "action": "endif", "args": {} }
+      ],
+      "expected": [
+        { "instrument": "deck.balance", "action": "weigh", "return": "mass", "disabled": true },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "mass", "value": "#mass", "type": "auto" } },
+        { "instrument": "Flow_Control", "action": "If", "args": { "condition": "mass > 1" } },
+        { "instrument": "Flow_Control", "action": "End_If", "args": {} }
+      ]
+    },
+    {
+      "name": "a disabled reused workflow stays a link, disabled, and saves nothing",
+      "legacy": [
+        { "instrument": "workflows", "action": "dose", "args": {}, "return": ["m"], "disabled": true, "workflow": [
+          { "instrument": "deck.balance", "action": "weigh", "args": {}, "return": "mass" }
+        ] },
+        { "instrument": "if", "action": "if", "args": { "statement": "#m > 1" } },
+        { "instrument": "if", "action": "endif", "args": {} }
+      ],
+      "expected": [
+        { "instrument": "Library Workflows", "action": "dose", "ref": { "name": "dose", "mode": "latest" }, "disabled": true },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "m", "value": "#m", "type": "auto" } },
+        { "instrument": "Flow_Control", "action": "If", "args": { "condition": "m > 1" } },
+        { "instrument": "Flow_Control", "action": "End_If", "args": {} }
+      ]
+    },
+    {
+      "name": "a disabled flag on an If is carried over, on its Else and End it is dropped",
+      "legacy": [
+        { "instrument": "if", "action": "if", "args": { "statement": "True" }, "disabled": true },
+        { "instrument": "if", "action": "else", "args": {}, "disabled": true },
+        { "instrument": "if", "action": "endif", "args": {}, "disabled": true }
+      ],
+      "expected": [
+        { "instrument": "Flow_Control", "action": "If", "disabled": true },
+        { "instrument": "Flow_Control", "action": "Else" },
+        { "instrument": "Flow_Control", "action": "End_If" }
       ]
     }
   ]
