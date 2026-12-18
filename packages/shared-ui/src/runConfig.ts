@@ -300,6 +300,9 @@ export function toWireBlock(b: any) {
     returnVar: b.returnVar,
     ...(b.returnBindings?.length ? { returnBindings: b.returnBindings } : {}),
     batch_action: !!b.isBatchAction,
+    // The pages leave a disabled step out before they build a run (workflowBody.ts activeBlocks).
+    // One that reaches here anyway says so, and the edge drops it (workflows.py active_blocks).
+    ...(b?.isHidden || b?.disabled ? { disabled: true } : {}),
     ...linkKeysOf(b),
   };
 }

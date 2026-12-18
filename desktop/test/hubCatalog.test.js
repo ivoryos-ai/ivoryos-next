@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { HubCatalog, moduleToDeckEntry, pluginToDeckEntry, toEdgeWorkflow, requirementFor, builtInStep } = require('../src/hubCatalog');
+const { HubCatalog, moduleToDeckEntry, pluginToDeckEntry, toEdgeWorkflow, requirementFor, builtInStep, fromLegacySteps, instrumentsUsed } = require('../src/hubCatalog');
 
 /**
  * A fake PostgREST: answers from `tables`, refuses `visibility` when `legacy`, and answers a table
@@ -87,6 +87,24 @@ const legacySteps = require('../../tests/fixtures/legacy_steps.json');
 for (const c of legacySteps.cases) {
     test(`legacy step: ${c.name}`, () => assert.deepEqual(builtInStep(c.legacy), c.expected));
 }
+// Only the keys the fixture names are compared: each copy adds its own bookkeeping.
+const picked = (steps, expected) => steps.map((step, i) =>
+    Object.fromEntries(Object.keys(expected[i] || step).map((key) => [key, step[key]])));
+for (const c of legacySteps.sequences) {
+    test(`legacy sequence: ${c.name}`, () => assert.deepEqual(picked(fromLegacySteps(c.legacy), c.expected), c.expected));
+}
+
+test('a template reusing a workflow installs a link to it, which is not an instrument it needs', () => {
+    const wf = toEdgeWorkflow({ name: 't', script_dict: { prep: [], cleanup: [], script: [
+        { instrument: 'workflows', action: 'dose', args: {}, return: ['m'], workflow: [{ instrument: 'deck.balance', action: 'weigh', args: {}, return: 'mass' }] },
+        { instrument: 'deck.hplc', action: 'run', args: {}, return: ['area', 'height'] },
+    ] } }, 'x');
+    assert.deepEqual(wf.script.map((b) => [b.instrument, b.action, b.return, b.return_bindings, b.ref]), [
+        ['Library Workflows', 'dose', '', [{ path: 'mass', var: 'm' }], { name: 'dose', mode: 'latest' }],
+        ['hplc', 'run', 'area, height', [{ path: '0', var: 'area' }, { path: '1', var: 'height' }], undefined],
+    ]);
+    assert.deepEqual(instrumentsUsed(wf), ['hplc']);
+});
 
 test('a template with legacy variable and math steps installs as Set variable steps', () => {
     const wf = toEdgeWorkflow({ name: 't', script_dict: { prep: [], cleanup: [], script: [

@@ -23,7 +23,7 @@ import {
   getVarModeType as sharedGetVarModeType,
   isPerIteration as sharedIsPerIteration,
   objectiveNames,
-  getIterationValue as sharedGetIterationValue, useDocumentTheme, LIBRARY_INSTRUMENT, linkOutputBindings, runtimeVarNames, splitRepeatedLinks, mainOnlyLinks , confirmDialog , notify,
+  getIterationValue as sharedGetIterationValue, useDocumentTheme, LIBRARY_INSTRUMENT, linkOutputBindings, runtimeVarNames, activeBlocks, splitRepeatedLinks, mainOnlyLinks , confirmDialog , notify,
   guardHint, guardProblem, guardsFor, unitOf, declaredChild, type FieldGuard, type FieldRef } from '@ivoryos/shared-ui';
 
 const OPTIMIZER_LABELS: Record<string, string> = {
@@ -272,9 +272,10 @@ export default function OptimizeRunPage({ stage }: { stage?: EmbeddedStage } = {
             return;
           }
         } else {
-          parsedSeq = JSON.parse(savedSequence!);
-          pSeq = savedPrep ? JSON.parse(savedPrep) : [];
-          cSeq = savedCleanup ? JSON.parse(savedCleanup) : [];
+          // Without the canvas's disabled steps, as Once and Iterate read it (activeBlocks).
+          parsedSeq = activeBlocks(JSON.parse(savedSequence!));
+          pSeq = savedPrep ? activeBlocks(JSON.parse(savedPrep)) : [];
+          cSeq = savedCleanup ? activeBlocks(JSON.parse(savedCleanup)) : [];
         }
         setSequence(parsedSeq);
         setPrepSequence(pSeq);

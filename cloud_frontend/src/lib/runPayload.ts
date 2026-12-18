@@ -22,6 +22,7 @@
 import {
   buildOptimizationParameters,
   buildSpreadsheetParameters,
+  activeBlocks,
   chunkRowGroups,
   expandSpreadsheet,
   groupSizeFor,
@@ -400,7 +401,9 @@ function batchedWorkflowRun(
   const bodyRows = rows.map((row) => Object.fromEntries(
     Object.entries(linkParams).map(([p, v]) => [p, isDynamicValue(v) ? row[String(v).trim().slice(1)] : v]),
   ));
-  const main = toSequenceBlocks(body.script || body.sequence || [], instruments);
+  // Without the workflow's disabled steps (shared-ui activeBlocks), as the device leaves them out
+  // of a link it expands itself.
+  const main = activeBlocks(toSequenceBlocks(body.script || body.sequence || [], instruments));
   const live = scanLiveInputVars(body);
   const steps = expandSpreadsheet({
     sequence: main,
@@ -411,7 +414,7 @@ function batchedWorkflowRun(
   });
   // Prep and cleanup run once and take the first row's values, as on the Configure page.
   const first = bodyRows[0] || {};
-  const once = (saved: any[] | undefined) => toSequenceBlocks(saved || [], instruments).map((b) => ({
+  const once = (saved: any[] | undefined) => activeBlocks(toSequenceBlocks(saved || [], instruments)).map((b) => ({
     ...resolveFixedBlock(b, first, { numeric: 'lenient' }),
     ...(b.ref ? { ref: b.ref } : {}),
   }));

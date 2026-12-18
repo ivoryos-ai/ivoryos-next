@@ -12,6 +12,8 @@ import {
   newGroupId,
   diffSteps,
   flattenSavedBody,
+  constructStart,
+  disabledBy,
   returnVarNames,
   reuseWorkflow,
   scanDynamicParams,
@@ -787,8 +789,19 @@ const HOLD_TO_SWITCH_MS = 500;
     }, 30);
   };
 
+  // Disable or enable a step. An If or While is switched off as a whole, through its End (shared-ui
+  // disabledBy), by the flag on its opening step alone: the steps inside keep their own, so one
+  // that was off before stays off when the block comes back on. So Disable on an Else or an End
+  // acts on the If or While it belongs to, and Enable on a step that is off because of the block
+  // around it switches that block back on.
   const toggleHideBlock = (blockId: string, listId: string) => {
-    updateBlock(listId, blockId, block => ({ ...block, isHidden: !block.isHidden }));
+    const list = getSequenceList(listId);
+    const index = list.findIndex(b => b.id === blockId);
+    if (index === -1) return;
+    const owner = disabledBy(list).get(index);
+    const start = constructStart(list, index);
+    const target = owner !== undefined ? owner : start !== -1 ? start : index;
+    updateBlock(listId, list[target].id, block => ({ ...block, isHidden: owner === undefined }));
   };
 
   const toggleBatchAction = (blockId: string, listId: string) => {
@@ -1437,7 +1450,11 @@ const HOLD_TO_SWITCH_MS = 500;
   // a parameter to a value that doesn't exist yet at that point in the run.
   const collectVarsUpTo = (blocks: SequenceBlock[], upTo: number): string[] => {
     const out: string[] = [];
-    blocks.slice(0, upTo).forEach(b => {
+    // A disabled step saves nothing. Judged on the whole list, not the slice: an If switched off
+    // above this step may close below it.
+    const off = disabledBy(blocks);
+    blocks.slice(0, upTo).forEach((b, i) => {
+      if (off.has(i)) return;
       const isUserInput = (b.instrument === 'Flow_Control' || b.instrument === 'Flow Control') && b.method === 'User_Input';
       if ((isUserInput || isSetVariable(b)) && b.params?.variable_name) out.push(String(b.params.variable_name).trim());
       returnVarNames(b).forEach(v => out.push(v));
@@ -1547,6 +1564,9 @@ const HOLD_TO_SWITCH_MS = 500;
                     }
                   }
 
+                  // Steps that are switched off, by their own flag or by the If or While around them.
+                  const offSteps = disabledBy(sequenceList);
+
                   // Only rendered rows get a drag index, so a collapsed group is one draggable
                   // standing for all its steps. See buildDragRows.
                   const { rows } = buildDragRows(sequenceList, listId);
@@ -1635,6 +1655,7 @@ const HOLD_TO_SWITCH_MS = 500;
                   const nestColor = blockDepth > 0 ? nestColors[(blockDepth - 1) % nestColors.length] : '';
                   const nestBg = blockDepth > 0 ? nestBgs[(blockDepth - 1) % nestBgs.length] : '';
                   const isFlowBlock = block.instrument === 'Flow_Control' || block.instrument === 'Flow Control';
+                  const isOff = offSteps.has(index);
                   // Duplicating a closing/branching half on its own would orphan it — only the
                   // opener (If/While) can be copied, and it copies the whole construct.
                   const isClosingFlowBlock = isFlowBlock && ['End_If', 'End_While', 'Else'].includes(block.method);
@@ -1861,6 +1882,10 @@ const HOLD_TO_SWITCH_MS = 500;
                       }
                   }
 
+                  // A step that is switched off is not part of the workflow, so nothing about it is
+                  // checked: an empty field on it holds no run back.
+                  if (isOff) blockWarnings.length = 0;
+
                   if (blockWarnings.length > 0) {
                       borderClass = `border-amber-400 dark:border-amber-500/50 shadow-[0_0_0_1px_rgba(251,191,36,0.5)] ${blockDepth > 0 ? 'border-l-4 ' + nestColor : ''}`;
                   }
@@ -1933,7 +1958,7 @@ const HOLD_TO_SWITCH_MS = 500;
                                     // the card: opacity makes the card a stacking context of its own,
                                     // which painted that menu under the cards below it and, lifted
                                     // above them, at half strength. Clicks pass through the veil.
-                                    block.isHidden ? "border-gray-200 dark:border-gray-800 after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] after:bg-white/60 after:content-[''] dark:after:bg-[#1a1a1a]/60" :
+                                    isOff ? "border-gray-200 dark:border-gray-800 after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] after:bg-white/60 after:content-[''] dark:after:bg-[#1a1a1a]/60" :
                                     'border-gray-200 dark:border-white/10 hover:border-gray-300 dark:hover:border-white/20'
                                   }
                                   ${inExpandedGroup ? 'border-l-2 border-l-gray-300 dark:border-l-white/20 rounded-l-none' : ''}
@@ -2104,7 +2129,7 @@ const HOLD_TO_SWITCH_MS = 500;
                                       if (returnLeaves.length === 0 && !block.returnVar) return null;
                                       const leaves: ReturnLeaf[] = returnLeaves.length
                                         ? returnLeaves
-                                        : (block.returnVar || '').split(',').map((_, i) => ({ path: String(i), type: 'Any', numeric: false }));
+                                        : String(block.returnVar || '').split(',').map((_, i) => ({ path: String(i), type: 'Any', numeric: false }));
                                       return { leaves, names: leaves.map(l => savedAs(l, leaves)).filter(Boolean) };
                                     })();
                                     // Anything to edit opens: arguments, outputs, or only the name a result is saved under.
@@ -2329,9 +2354,9 @@ const HOLD_TO_SWITCH_MS = 500;
                                               type="button"
                                               onClick={(e) => e.stopPropagation()}
                                               title="More: disable or duplicate this step"
-                                              className={`w-6 h-6 inline-flex items-center justify-center rounded-md hover:bg-gray-100 dark:hover:bg-white/10 transition-colors ${block.isHidden ? 'text-amber-500' : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'}`}
+                                              className={`w-6 h-6 inline-flex items-center justify-center rounded-md hover:bg-gray-100 dark:hover:bg-white/10 transition-colors ${isOff ? 'text-amber-500' : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'}`}
                                             >
-                                              {block.isHidden ? <EyeOff className="w-4 h-4" /> : <MoreHorizontal className="w-4 h-4" />}
+                                              {isOff ? <EyeOff className="w-4 h-4" /> : <MoreHorizontal className="w-4 h-4" />}
                                             </button>
                                             <div className="absolute right-0 top-full mt-1 w-44 py-1 bg-white dark:bg-[#1a1a1a] border border-gray-200 dark:border-white/10 rounded-lg shadow-lg opacity-0 invisible group-hover/more:opacity-100 group-hover/more:visible group-focus-within/more:opacity-100 group-focus-within/more:visible transition-all z-30 text-left">
                                               <button
@@ -2339,8 +2364,8 @@ const HOLD_TO_SWITCH_MS = 500;
                                                 onClick={(e) => { e.stopPropagation(); toggleHideBlock(block.id, listId); leaveMenu(e); }}
                                                 className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5"
                                               >
-                                                {block.isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                                                {block.isHidden ? 'Enable step' : 'Disable step'}
+                                                {isOff ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                                                {isOff ? 'Enable step' : 'Disable step'}
                                               </button>
                                               {!isClosingFlowBlock && (
                                                 <button

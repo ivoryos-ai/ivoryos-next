@@ -149,8 +149,77 @@ def block_ref(block):
     return dict(ref) if isinstance(ref, dict) else {}
 
 
+# --- disabled steps -----------------------------------------------------------------------------
+#
+# A step switched off in the Designer is saved with `disabled: true` (the key IvoryOS Classic
+# uses; `isHidden` is the canvas's own name for it, accepted in case one is posted as it is). It
+# stays in the body, and in its hash, so switching a step off or on is an edit and a version. It is
+# not part of what the workflow does: it is never run, it asks for no value, and what it would
+# have saved is, to the steps after it, a name nothing saves (issue 123).
+#
+# The pages leave disabled steps out before they build a run, but the edge is the last line: a
+# link runs another workflow's saved steps, which no page sent. So `expand_workflow_blocks`, the
+# one way steps reach the queue, drops them itself, and `workflow_io` and the validator read a
+# body without them. shared-ui `activeBlocks` (workflowBody.ts) is the same rule; both are held to
+# tests/fixtures/disabled_steps.json.
+
+_CONSTRUCT_END = {"If": "End_If", "While": "End_While"}
+_FLOW_CONTROL = ("Flow_Control", "Flow Control")
+
+
+def _flow_method(block):
+    if not isinstance(block, dict) or block_instrument(block) not in _FLOW_CONTROL:
+        return ""
+    return str(block_method(block) or "")
+
+
+def disabled_indexes(blocks):
+    """The positions in one list of steps that are switched off.
+
+    A disabled If or While takes its whole block with it, through the matching End: the steps
+    inside cannot run without the test that guards them, and an End left behind matches nothing.
+    An Else or an End is not switched off by itself, so the flag on one is ignored. An If or While
+    that nothing closes is only itself.
+    """
+    blocks = list(blocks or [])
+    off = set()
+    index = 0
+    while index < len(blocks):
+        block = blocks[index]
+        method = _flow_method(block)
+        flagged = isinstance(block, dict) and bool(block.get("disabled") or block.get("isHidden"))
+        if not flagged or method in ("Else", "End_If", "End_While"):
+            index += 1
+            continue
+        last = index
+        closer = _CONSTRUCT_END.get(method)
+        if closer:
+            depth = 0
+            for later in range(index + 1, len(blocks)):
+                other = _flow_method(blocks[later])
+                if other == method:
+                    depth += 1
+                elif other == closer:
+                    if depth == 0:
+                        last = later
+                        break
+                    depth -= 1
+        off.update(range(index, last + 1))
+        index = last + 1
+    return off
+
+
+def active_blocks(blocks):
+    """The steps of one list that are switched on, in order: what runs."""
+    blocks = list(blocks or [])
+    off = disabled_indexes(blocks)
+    return [block for index, block in enumerate(blocks) if index not in off] if off else blocks
+
+
 def iter_blocks(body):
-    """Every block in a saved body, in execution order, regardless of phase."""
+    """Every block in a saved body, in execution order, regardless of phase. Disabled steps
+    included: a link someone switched off is still a link when it is switched back on, so the
+    link graph (loops, what uses what, delete checks) counts it."""
     for phase_key in ("prep", "script", "cleanup"):
         blocks = body.get(phase_key)
         if phase_key == "script" and not blocks:
@@ -1086,7 +1155,9 @@ def workflow_io(body, read, leaves_of=None, _stack=()):
     a method's `return_paths`, for the types.
     """
     def phase(key):
-        return (body.get(key) or body.get("sequence") if key == "script" else body.get(key)) or []
+        # Without its disabled steps: one asks for nothing, and what it would have saved is an
+        # input of the steps after it that read it.
+        return active_blocks((body.get(key) or body.get("sequence") if key == "script" else body.get(key)) or [])
 
     def walk(phases):
         inputs, opened, outputs, saved = {}, {}, {}, set()
@@ -1312,7 +1383,9 @@ def expand_workflow_blocks(
 
     expanded = []
 
-    for block in (sequence_list or []):
+    # Nothing runs a disabled step, whoever sent it: a page that forgot to leave it out, Cloud, or
+    # (below) a linked workflow's own saved steps.
+    for block in active_blocks(sequence_list):
         if not is_library_block(block):
             # Normalised even though a live run payload already arrives as method/params: the
             # dry-run preview endpoint posts the *saved* shape (action/args), and without this the
@@ -1413,7 +1486,8 @@ def expand_workflow_blocks(
             blocks = body.get(phase_key)
             if phase_key == "script" and not blocks:
                 blocks = body.get("sequence")
-            for inner_block in (blocks or []):
+            # Phase by phase, before the lists are joined: an If never spans two phases.
+            for inner_block in active_blocks(blocks):
                 nb = _normalise(inner_block)
                 nb["params"] = _substitute(
                     nb.get("params"), caller_params,

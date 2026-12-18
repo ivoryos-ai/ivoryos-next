@@ -11,7 +11,9 @@ export { buildRunName } from './runNaming';
 export { workflowSignature } from './workflowSignature';
 export { readNamedOutput, resolveResultPath } from './returnValues';
 export { ResultView } from './ResultView';
-export { FLOW_CONTROL_SCHEMAS, FLOW_CONTROL_PALETTE, FLOW_CONTROL_INSTRUMENTS, flowControlSchema, isFlowControlInstrument, isSetVariable, SET_VARIABLE_TYPES, expressionNames, setVariableReads, wholeReference, withoutReferenceMarks } from './flowControl';
+export { FLOW_CONTROL_SCHEMAS, FLOW_CONTROL_PALETTE, FLOW_CONTROL_INSTRUMENTS, flowControlSchema, isFlowControlInstrument, isSetVariable, SET_VARIABLE_TYPES, expressionNames, setVariableReads, wholeReference, withoutReferenceMarks, referenceMarks } from './flowControl';
+export { fromLegacyWorkflow, fromLegacySteps, isLegacyWorkflow, isLegacyStep } from './legacyWorkflow';
+export type { LegacyConversion, LegacyWorkflowBody } from './legacyWorkflow';
 export type { ReturnBindingRef, OutputTemplateStep } from './returnValues';
 export { WorkflowMap } from './WorkflowMap';
 export { WorkflowPeek } from './WorkflowPeek';
@@ -29,12 +31,18 @@ export type { DialogSpec, DialogAction, DialogResult, DialogTone } from './dialo
 export type { ExpansionResult, ExpandedStep } from './WorkflowMap';
 export {
   LIBRARY_INSTRUMENT,
+  returnText,
   buildSavedBody,
   groupAt,
   groupBounds,
   newGroupId,
   detachLink,
   flattenSavedBody,
+  activeBlocks,
+  activeSavedSteps,
+  disabledBy,
+  isDisabledStep,
+  constructStart,
   newBlockId,
   reuseWorkflow,
   scanDynamicParams,

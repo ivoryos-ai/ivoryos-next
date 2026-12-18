@@ -24,7 +24,7 @@ from ivoryos_edge.agent.deck import (
 )
 from ivoryos_edge.introspection import parse_container_text
 from ivoryos_edge.queue import set_variable_reads
-from ivoryos_edge.workflows import linked_outputs
+from ivoryos_edge.workflows import disabled_indexes, linked_outputs
 
 PHASES = ("prep", "script", "cleanup")
 
@@ -367,8 +367,14 @@ def validate_body(body, schema, known_workflows=(), resolve_workflow=None, check
             issues.append(_issue("error", phase, f"'{phase}' must be a list of steps."))
             continue
 
+        # A disabled step is not part of the workflow (workflows.active_blocks): it is not checked,
+        # and what it would have saved is not in scope for the steps after it.
+        off = disabled_indexes(blocks)
+
         for index, block in enumerate(blocks):
             where = f"{phase}[{index}]"
+            if index in off:
+                continue
             if not isinstance(block, dict):
                 issues.append(_issue("error", where, "A step must be an object."))
                 continue

@@ -12,6 +12,7 @@ import {
   WorkflowFileMenu,
   generatePythonCode,
   buildSavedBody,
+  activeBlocks,
   flattenSavedBody,
   scanDynamicParams,
   toSequenceBlocks,
@@ -24,6 +25,8 @@ import {
   workflowOutputs,
   getReturnLeaves,
   blankChoiceOf,
+  fromLegacyWorkflow,
+  isLegacyWorkflow,
 } from '@ivoryos/shared-ui';
 import { isNumericType, containerProblem, holdsReference } from '@ivoryos/shared-ui';
 
@@ -79,12 +82,21 @@ export default function DesignerPage() {
 
     let newPrep, newSeq, newClean, name = '';
 
-    if (json.script_dict) {
-      // Legacy format detected
-      newPrep = migrateBlocks(json.script_dict.prep || []);
-      newSeq = migrateBlocks(json.script_dict.script || []);
-      newClean = migrateBlocks(json.script_dict.cleanup || []);
-      name = json.name || '';
+    if (isLegacyWorkflow(json)) {
+      // Exported from IvoryOS Classic: shared-ui legacyWorkflow.ts converts it, as the edge
+      // Designer's import does, and says what changed.
+      const legacy = fromLegacyWorkflow(json);
+      newPrep = migrateBlocks(legacy.prep);
+      newSeq = migrateBlocks(legacy.script);
+      newClean = migrateBlocks(legacy.cleanup);
+      name = legacy.name;
+      const library = statusData?.instruments?.['Library Workflows'] || {};
+      const absent = legacy.workflows.map(w => w.name).filter(n => !library[n]);
+      const notes = [...legacy.notes];
+      if (absent.length) {
+        notes.push(`It reuses ${absent.join(', ')}, which this device's library does not have. The steps that reuse ${absent.length === 1 ? 'it' : 'them'} cannot run until ${absent.length === 1 ? 'it is' : 'they are'} saved there: import the file in the device's own Designer to save ${absent.length === 1 ? 'it' : 'them'} from the copy the file carries.`);
+      }
+      if (notes.length) void notify(notes.join('\n\n'), { title: 'Imported from IvoryOS Classic' });
     } else if (json.script || json.prep || json.cleanup) {
       // Legacy format without the script_dict wrapper (e.g. edge-synced / cloud-saved sequences)
       newPrep = migrateBlocks(json.prep || []);
@@ -477,7 +489,8 @@ export default function DesignerPage() {
   // Async because every rejection now surfaces as a modal the user has to acknowledge —
   // previously these were alert() calls, which the desktop webview silently swallows.
   const validateSequence = async () => {
-    const allBlocks = [...prepSequence, ...sequence, ...cleanupSequence];
+    // A disabled step is not checked: it is not part of what runs (shared-ui activeBlocks).
+    const allBlocks = [...activeBlocks(prepSequence), ...activeBlocks(sequence), ...activeBlocks(cleanupSequence)];
 
     const emptyHashLocation = findEmptyHashName(allBlocks);
     if (emptyHashLocation) {
@@ -651,7 +664,7 @@ export default function DesignerPage() {
                   hasSteps={sequence.length > 0}
                 />
                 {(() => {
-                  const allBlocks = [...prepSequence, ...sequence, ...cleanupSequence];
+                  const allBlocks = [...activeBlocks(prepSequence), ...activeBlocks(sequence), ...activeBlocks(cleanupSequence)];
                   const hasDynamicParams = allBlocks.some(block => 
                     holdsReference(block.params)
                   );

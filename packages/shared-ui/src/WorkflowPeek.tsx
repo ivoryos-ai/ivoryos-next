@@ -24,7 +24,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ChevronRight, Layers, Link2, PencilLine, Scissors, X } from 'lucide-react';
 
 import {
-  LIBRARY_INSTRUMENT, flattenSavedBody, linkRenames, savedStepNames, scanDynamicParams, workflowOutputs,
+  LIBRARY_INSTRUMENT, activeBlocks, disabledBy, flattenSavedBody, linkRenames, savedStepNames, scanDynamicParams, workflowOutputs,
   type SavedWorkflowBody,
 } from './workflowBody';
 import { valueText } from './paramTypes';
@@ -547,10 +547,12 @@ export function WorkflowPeek({
                 const blocks = phaseBlocks(shownBody, key);
                 if (!blocks.length) return null;
                 const notRun = stepOnly && key !== 'script';
+                // Steps switched off in this workflow: shown, dimmed, and not run (disabledBy).
+                const offSteps = disabledBy(blocks);
                 // What each step here can read, and what it leaves for the next.
                 const readable = new Set(savedBefore);
-                if (!stepOnly && key !== 'prep') phaseBlocks(shownBody, 'prep').forEach(b => savedStepNames(b, () => outputsOfLink(b)).forEach(n => readable.add(n)));
-                if (!stepOnly && key === 'cleanup') phaseBlocks(shownBody, 'script').forEach(b => savedStepNames(b, () => outputsOfLink(b)).forEach(n => readable.add(n)));
+                if (!stepOnly && key !== 'prep') activeBlocks(phaseBlocks(shownBody, 'prep')).forEach(b => savedStepNames(b, () => outputsOfLink(b)).forEach(n => readable.add(n)));
+                if (!stepOnly && key === 'cleanup') activeBlocks(phaseBlocks(shownBody, 'script')).forEach(b => savedStepNames(b, () => outputsOfLink(b)).forEach(n => readable.add(n)));
                 return (
                   <section key={key} className={`mb-4 last:mb-0 ${notRun ? 'opacity-50' : ''}`}
                     title={notRun ? `Not run here: used as a step, a workflow runs its main steps only. Its ${label.toLowerCase()} runs when it is run on its own or as a stage.` : undefined}>
@@ -569,7 +571,13 @@ export function WorkflowPeek({
                         const method = block.action || block.method || '';
                         const before = new Set(readable);
                         const saves = savedStepNames(block, () => outputsOfLink(block));
-                        saves.forEach(n => readable.add(n));
+                        const isOff = offSteps.has(i);
+                        // A disabled step saves nothing for the steps after it.
+                        if (!isOff) saves.forEach(n => readable.add(n));
+                        const offLook = isOff ? ' opacity-50' : '';
+                        const offTag = isOff && (
+                          <span title="Switched off in this workflow: it is not run" className="text-[10px] font-semibold px-1.5 py-0.5 rounded border border-gray-300 text-gray-500 dark:border-white/15 dark:text-gray-400">disabled</span>
+                        );
                         const argLine = (args.length > 0 || saves.length > 0) && (
                           <p className="text-[11px] text-gray-500 dark:text-gray-400 font-mono mt-0.5 break-words text-left">
                             {args.map(([k, v]) => {
@@ -628,13 +636,14 @@ export function WorkflowPeek({
                                   {node?.missing && (
                                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-red-50 border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800/40 dark:text-red-300">missing</span>
                                   )}
+                                  {offTag}
                                 </div>
                                 {argLine}
                               </div>
                               {canOpen && <ChevronRight className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-500/70 group-hover/link:text-emerald-700 dark:group-hover/link:text-emerald-200" />}
                             </div>
                           );
-                          const look = 'group/link block w-full px-2.5 py-1.5 rounded-lg border bg-emerald-50/70 dark:bg-emerald-900/20 border-emerald-200/70 dark:border-emerald-800/40';
+                          const look = `group/link block w-full px-2.5 py-1.5 rounded-lg border bg-emerald-50/70 dark:bg-emerald-900/20 border-emerald-200/70 dark:border-emerald-800/40${offLook}`;
                           return canOpen ? (
                             <button key={i} type="button" onClick={() => stepInto([into])} title={`Open ${method}`}
                               className={`${look} hover:bg-emerald-100/70 dark:hover:bg-emerald-900/30 transition-colors`}>
@@ -644,7 +653,7 @@ export function WorkflowPeek({
                         }
 
                         return (
-                          <div key={i} className="px-2.5 py-1.5 rounded-lg bg-gray-50 dark:bg-white/[0.03] border border-gray-100 dark:border-white/5">
+                          <div key={i} className={`px-2.5 py-1.5 rounded-lg bg-gray-50 dark:bg-white/[0.03] border border-gray-100 dark:border-white/5${offLook}`}>
                             <div className="flex items-start gap-2">
                               {number}
                               <div className="min-w-0 flex-1">
@@ -660,6 +669,7 @@ export function WorkflowPeek({
                                       <Layers className="w-2.5 h-2.5" /> Batch
                                     </span>
                                   )}
+                                  {offTag}
                                 </div>
                                 {argLine}
                               </div>

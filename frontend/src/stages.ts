@@ -1,6 +1,6 @@
 "use client";
 import { API_BASE } from '@/config';
-import { LIBRARY_INSTRUMENT, isFlowControlInstrument, sequenceSegments, toWireBlock } from '@ivoryos/shared-ui';
+import { LIBRARY_INSTRUMENT, activeBlocks, isFlowControlInstrument, sequenceSegments, toWireBlock } from '@ivoryos/shared-ui';
 import { sourceBlock } from '@/queuedEdit';
 
 /**
@@ -113,9 +113,9 @@ const read = (key: string) => {
   try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; }
 };
 
-/** The stages of the design the Designer currently holds. */
+/** The stages of the design the Designer currently holds: its switched-on steps (activeBlocks). */
 export function currentStages() {
-  return deriveStages(read('ivoryos_prep_sequence'), read('ivoryos_sequence'), read('ivoryos_cleanup_sequence'));
+  return deriveStages(activeBlocks(read('ivoryos_prep_sequence')), activeBlocks(read('ivoryos_sequence')), activeBlocks(read('ivoryos_cleanup_sequence')));
 }
 
 /** What a stage does, without what only describes it: settings saved for different steps are stale. */

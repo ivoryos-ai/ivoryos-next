@@ -39,7 +39,10 @@ Closed, a step is one line that reads like its call, and each kind of value look
   names saved by the steps *before* this one.
 - A method that returns several fields offers one name per field.
 - Drag a step to reorder it. **⋯** duplicates or disables it; a disabled step stays,
-  greyed, and does not run.
+  greyed, and does not run, from the Designer or from any Run tab. It is saved that way.
+  Disabling an If or a While switches off its whole block.
+- A name that a disabled step would have saved is no longer saved by anything, so a later
+  step reading it as `#name` asks for a value again, like any other open `#name`.
 
 ## Name, save and export
 
