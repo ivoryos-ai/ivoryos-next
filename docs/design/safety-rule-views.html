@@ -1,0 +1,464 @@
+<!doctype html>
+<!--
+  Safety rules, read four ways: a mock-up. Open this file in any browser; no server or internet needed.
+  It only reads. Nothing here is part of the app yet (docs/safety_rule_views.md, issue 116).
+
+  - The deck shown is made up (EXAMPLE below, a valid ivoryos-safety/1 file). "Open a safety.json…"
+    shows a real one from a deck's data folder instead; it is read in this page and sent nowhere.
+  - analyse() is the whole idea: it groups the rules by shape, with nothing configured.
+  - LENSES holds the four views. `#lens=matrix` in the address opens one directly.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Safety rules, read four ways (mock-up)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --accent: #4a6280; --accent-soft: #e7edf4; --accent-fg: #34495f; --accent-tint: #a9bbcf;
+    --bg: #f6f7f9; --card: #ffffff; --line: #e3e6ea; --ink: #1c2530; --dim: #6b7684; --faint: #9aa3ae;
+    --amber: #b7791f; --amber-soft: #fdf3dc; --green: #2f7d4f; --green-soft: #e3f3e9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --accent: #a9bed5; --accent-soft: rgba(140,170,205,.16); --accent-fg: #c9d7e6; --accent-tint: #5a7290;
+      --bg: #0f1318; --card: #171c23; --line: #262d37; --ink: #e8ecf1; --dim: #9aa5b2; --faint: #6b7684;
+      --amber: #e0b05a; --amber-soft: rgba(224,176,90,.14); --green: #7fcb9c; --green-soft: rgba(127,203,156,.14);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  header { position: sticky; top: 0; z-index: 20; background: var(--bg); border-bottom: 1px solid var(--line); padding: 14px 24px 0; }
+  .top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; font-weight: 650; }
+  .mock { font-size: 11px; color: var(--amber); background: var(--amber-soft); border-radius: 999px; padding: 2px 9px; }
+  .grow { flex: 1; }
+  select, input[type=search], .open { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  input[type=search] { width: 220px; }
+  .open { cursor: pointer; }
+  .open:hover { border-color: var(--accent); }
+  select:focus, input:focus { outline: none; border-color: var(--accent); }
+  .facts { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 12px; align-items: center; color: var(--dim); }
+  .fact { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+  .fact b { color: var(--ink); }
+  .tabs { display: flex; gap: 2px; }
+  .tab { border: 0; background: none; font: inherit; color: var(--dim); padding: 8px 14px; border-radius: 8px 8px 0 0; cursor: pointer; border-bottom: 2px solid transparent; }
+  .tab:hover { color: var(--ink); }
+  .tab.on { color: var(--accent-fg); border-bottom-color: var(--accent); font-weight: 600; }
+  main { padding: 18px 24px 60px; }
+  h2 { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin: 22px 0 8px; font-weight: 700; display: flex; gap: 8px; align-items: baseline; }
+  h2:first-child { margin-top: 0; }
+  h2 small { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--faint); font-size: 11px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+
+  /* requirement rows */
+  .req { display: grid; grid-template-columns: minmax(240px, 30%) 1fr auto; gap: 14px; padding: 9px 14px; border-top: 1px solid var(--line); align-items: start; cursor: pointer; }
+  .req:first-child { border-top: 0; }
+  .req:hover { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+  .sentence b { font-weight: 650; }
+  .val { display: inline-block; background: var(--accent-soft); color: var(--accent-fg); border-radius: 6px; padding: 0 6px; font-weight: 600; white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; background: var(--card); max-width: 100%; overflow-wrap: anywhere; }
+  .chip .t { color: var(--faint); }
+  .chip .c { color: var(--amber); margin-left: 4px; }
+  .count { color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .behind { grid-column: 1 / -1; display: none; border-left: 2px solid var(--accent-tint); margin: 2px 0 4px; padding-left: 12px; color: var(--dim); }
+  .req.open .behind { display: block; }
+  .behind div { padding: 2px 0; }
+  .behind .n { color: var(--ink); }
+
+  /* tables */
+  .scroll { overflow: auto; max-height: calc(100vh - 190px); }
+  table { border-collapse: separate; border-spacing: 0; width: 100%; }
+  th, td { padding: 6px 10px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+  thead th { position: sticky; top: 0; background: var(--card); z-index: 3; border-top: 0; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 12px; vertical-align: bottom; }
+  thead th small { display: block; font-weight: 400; color: var(--faint); }
+  th.row, td.row { position: sticky; left: 0; background: var(--card); z-index: 2; white-space: nowrap; }
+  thead th.row { z-index: 4; }
+  tr.group td { background: var(--bg); color: var(--faint); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; position: sticky; left: 0; }
+  tbody tr.call { cursor: pointer; }
+  tbody tr.call:hover td { background: color-mix(in srgb, var(--accent-soft) 45%, var(--card)); }
+  td.cell { min-width: 96px; border-left: 1px solid var(--line); }
+  .need { display: inline-block; background: var(--accent); color: var(--card); border-radius: 6px; padding: 0 6px; font-weight: 600; margin: 1px 2px 1px 0; white-space: nowrap; }
+  .need.maybe { background: none; color: var(--accent-fg); border: 1px dashed var(--accent); }
+  .sets { display: inline-block; color: var(--green); margin: 1px 2px 1px 0; white-space: nowrap; font-weight: 600; }
+  .sets.maybe { font-weight: 400; font-style: italic; }
+  .legend { display: flex; gap: 16px; align-items: center; color: var(--dim); margin-bottom: 10px; flex-wrap: wrap; }
+
+  /* by step */
+  .split { display: grid; grid-template-columns: 260px 1fr; gap: 16px; align-items: start; }
+  .list { max-height: calc(100vh - 190px); overflow: auto; }
+  .list .g { padding: 8px 12px 4px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+  .list button { display: flex; width: 100%; justify-content: space-between; gap: 8px; border: 0; background: none; font: inherit; color: var(--ink); padding: 5px 12px; cursor: pointer; text-align: left; }
+  .list button:hover { background: var(--accent-soft); }
+  .list button.on { background: var(--accent-soft); color: var(--accent-fg); font-weight: 600; }
+  .list button span:last-child { color: var(--faint); font-weight: 400; }
+  .contract { padding: 16px 18px; }
+  .contract h3 { margin: 0 0 12px; font-size: 15px; }
+  .contract h3 .t { color: var(--faint); font-weight: 400; }
+  .flow { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 12px; }
+  .pane { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 80px; }
+  .pane h4 { margin: 0 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+  .pane.before { border-top: 3px solid var(--accent); }
+  .pane.after { border-top: 3px solid var(--green); }
+  .line { padding: 3px 0; }
+  .line.arg { display: grid; grid-template-columns: 150px 1fr; gap: 8px; align-items: baseline; }
+  .when { color: var(--amber); }
+  .none { color: var(--faint); }
+  .argname { min-width: 120px; }
+
+  /* states */
+  .states { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+  .state { padding: 12px 14px; }
+  .state h3 { margin: 0 0 2px; font-size: 14px; display: flex; gap: 8px; align-items: baseline; }
+  .src { font-size: 11px; color: var(--dim); font-weight: 400; }
+  .values { display: grid; gap: 10px; margin-top: 10px; }
+  .value { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .value .lbl { font-size: 11px; color: var(--faint); margin: 6px 0 3px; }
+  .hide { display: none !important; }
+  .pos td { white-space: nowrap; }
+  .pos td.who { min-width: 280px; }
+  .pos td.who div { white-space: nowrap; padding: 1px 0; }
+  .odd { color: var(--amber); }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Safety · Rules</h1>
+    <span class="mock">mock-up, read-only</span>
+    <span class="grow"></span>
+    <input type="search" id="q" placeholder="Filter: a step, a state, a tray…">
+    <select id="deck" title="Which rules to show"></select>
+    <button id="open" class="open" title="Read in this page, sent nowhere">Open a safety.json…</button>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </div>
+  <div class="facts" id="facts"></div>
+  <nav class="tabs" id="tabs"></nav>
+</header>
+<main id="main"></main>
+
+<script>
+const EXAMPLE = {"format": "ivoryos-safety/1", "enabled": true, "trays": {"rack": {"label": "Rack tray", "rows": 4, "columns": 6, "naming": "A1", "order": "row", "blocked": []}, "shaker": {"label": "Shaker tray", "rows": 3, "columns": 4, "naming": "A1", "order": "row", "blocked": []}, "hplc": {"label": "Hplc tray", "rows": 6, "columns": 9, "naming": "A1", "order": "row", "blocked": []}}, "states": {"gripper": {"label": "Arm gripper", "values": ["empty", "holds a vial"], "set_by": [{"target": "arm", "method": "pick_vial", "value": "holds a vial"}, {"target": "arm", "method": "place_vial", "value": "empty"}, {"target": "protocol", "method": "move_vial", "value": "empty"}, {"target": "protocol", "method": "sample", "value": "empty"}]}, "balance_door": {"label": "Balance door", "values": ["open", "closed"], "set_by": [{"target": "balance", "method": "open_door", "value": "open"}, {"target": "balance", "method": "close_door", "value": "closed"}]}, "balance_pan": {"label": "Balance pan", "values": ["empty", "holds a vial"], "set_by": [{"target": "arm", "method": "place_vial", "value": "holds a vial", "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "balance"}}]}, {"target": "arm", "method": "pick_vial", "value": "empty", "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "balance"}}]}, {"target": "protocol", "method": "move_vial", "value": "holds a vial", "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "balance"}}]}, {"target": "protocol", "method": "move_vial", "value": "empty", "if": [{"left": {"arg": "source_tray"}, "op": "==", "right": {"value": "balance"}}]}]}, "cap_station": {"label": "Cap station", "values": ["empty", "holds a cap"], "set_by": [{"target": "capper", "method": "cap_off", "value": "holds a cap"}, {"target": "capper", "method": "cap_on", "value": "empty"}]}, "shaking": {"label": "Shaker", "values": ["off", "on"], "set_by": [{"target": "shaker", "method": "start", "value": "on"}, {"target": "shaker", "method": "stop", "value": "off"}]}, "heater": {"label": "Heater block", "values": ["not installed", "installed"], "set_by": []}, "tube_adapter": {"label": "Tube adapter", "values": ["not installed", "installed"], "set_by": []}}, "limits": [{"target": "pump", "method": "dispense", "param": "volume_ml", "min": 0, "max": 10, "unit": "mL"}, {"target": "pump", "method": "dispense", "param": "destination_tray", "allowed": ["rack", "shaker", "hplc", "balance"]}, {"target": "shaker", "method": "set_temperature", "param": "setpoint_c", "min": 4, "max": 100, "unit": "°C"}, {"target": "shaker", "method": "start", "param": "rpm", "min": 100, "max": 1500, "unit": "rpm"}, {"target": "arm", "method": "pick_vial", "param": "tray", "allowed": ["rack", "shaker", "hplc", "balance"]}, {"target": "arm", "method": "place_vial", "param": "tray", "allowed": ["rack", "shaker", "hplc", "balance"]}, {"target": "protocol", "method": "sample", "param": "volume_ul", "min": 1, "max": 1000, "unit": "µL"}], "rules": [{"id": "arm-pick_vial-gripper-0", "name": "The gripper is empty before a pick", "enabled": true, "when": {"target": "arm", "method": "pick_vial"}, "if": [], "require": [{"left": {"state": "gripper"}, "op": "==", "right": {"value": "empty"}}], "message": "The arm already holds a vial: put it down first."}, {"id": "arm-pick_vial-balance_door-1", "name": "The balance door is open for the arm", "enabled": true, "when": {"target": "arm", "method": "pick_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "balance"}}], "require": [{"left": {"state": "balance_door"}, "op": "==", "right": {"value": "open"}}], "message": "Open the balance door first."}, {"id": "arm-pick_vial-shaking-2", "name": "Nothing in or out of the shaker while it shakes", "enabled": true, "when": {"target": "arm", "method": "pick_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "shaker"}}], "require": [{"left": {"state": "shaking"}, "op": "==", "right": {"value": "off"}}], "message": "Stop the shaker first."}, {"id": "arm-place_vial-gripper-3", "name": "Something to place", "enabled": true, "when": {"target": "arm", "method": "place_vial"}, "if": [], "require": [{"left": {"state": "gripper"}, "op": "==", "right": {"value": "holds a vial"}}], "message": "The gripper is empty: pick a vial first."}, {"id": "arm-place_vial-balance_door-4", "name": "The balance door is open for the arm", "enabled": true, "when": {"target": "arm", "method": "place_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "balance"}}], "require": [{"left": {"state": "balance_door"}, "op": "==", "right": {"value": "open"}}], "message": "Open the balance door first."}, {"id": "arm-place_vial-shaking-5", "name": "Nothing in or out of the shaker while it shakes", "enabled": true, "when": {"target": "arm", "method": "place_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "shaker"}}], "require": [{"left": {"state": "shaking"}, "op": "==", "right": {"value": "off"}}], "message": "Stop the shaker first."}, {"id": "arm-place_vial-balance_pan-6", "name": "One vial on the balance", "enabled": true, "when": {"target": "arm", "method": "place_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "balance"}}], "require": [{"left": {"state": "balance_pan"}, "op": "==", "right": {"value": "empty"}}], "message": "The balance already holds a vial."}, {"id": "balance-weigh-balance_door-7", "name": "Weigh with the door closed", "enabled": true, "when": {"target": "balance", "method": "weigh"}, "if": [], "require": [{"left": {"state": "balance_door"}, "op": "==", "right": {"value": "closed"}}], "message": "Close the balance door first."}, {"id": "balance-weigh-balance_pan-8", "name": "Something to weigh", "enabled": true, "when": {"target": "balance", "method": "weigh"}, "if": [], "require": [{"left": {"state": "balance_pan"}, "op": "==", "right": {"value": "holds a vial"}}], "message": "No vial on the balance."}, {"id": "balance-tare-balance_door-9", "name": "Tare with the door closed", "enabled": true, "when": {"target": "balance", "method": "tare"}, "if": [], "require": [{"left": {"state": "balance_door"}, "op": "==", "right": {"value": "closed"}}], "message": "Close the balance door first."}, {"id": "balance-tare-balance_pan-10", "name": "Tare an empty pan", "enabled": true, "when": {"target": "balance", "method": "tare"}, "if": [], "require": [{"left": {"state": "balance_pan"}, "op": "==", "right": {"value": "empty"}}], "message": "Take the vial off the balance first."}, {"id": "balance-close_door-gripper-11", "name": "The arm is clear of the balance", "enabled": true, "when": {"target": "balance", "method": "close_door"}, "if": [], "require": [{"left": {"state": "gripper"}, "op": "==", "right": {"value": "empty"}}], "message": "The arm still holds a vial: place it before closing the door."}, {"id": "capper-cap_off-cap_station-12", "name": "One open vial at a time", "enabled": true, "when": {"target": "capper", "method": "cap_off"}, "if": [], "require": [{"left": {"state": "cap_station"}, "op": "==", "right": {"value": "empty"}}], "message": "The cap station already holds a cap."}, {"id": "capper-cap_off-gripper-13", "name": "A vial to uncap", "enabled": true, "when": {"target": "capper", "method": "cap_off"}, "if": [], "require": [{"left": {"state": "gripper"}, "op": "==", "right": {"value": "holds a vial"}}], "message": "The gripper is empty."}, {"id": "capper-cap_on-cap_station-14", "name": "A cap to put back", "enabled": true, "when": {"target": "capper", "method": "cap_on"}, "if": [], "require": [{"left": {"state": "cap_station"}, "op": "==", "right": {"value": "holds a cap"}}], "message": "The cap station is empty."}, {"id": "capper-cap_on-gripper-15", "name": "A vial to cap", "enabled": true, "when": {"target": "capper", "method": "cap_on"}, "if": [], "require": [{"left": {"state": "gripper"}, "op": "==", "right": {"value": "holds a vial"}}], "message": "The gripper is empty."}, {"id": "shaker-start-gripper-16", "name": "The arm is clear of the shaker", "enabled": true, "when": {"target": "shaker", "method": "start"}, "if": [], "require": [{"left": {"state": "gripper"}, "op": "==", "right": {"value": "empty"}}], "message": "The arm still holds a vial."}, {"id": "shaker-set_temperature-heater-17", "name": "Heating needs the heater block", "enabled": true, "when": {"target": "shaker", "method": "set_temperature"}, "if": [], "require": [{"left": {"state": "heater"}, "op": "==", "right": {"value": "installed"}}], "message": "This shaker has no heater block fitted."}, {"id": "pump-dispense-shaking-18", "name": "No needle into the shaker while it shakes", "enabled": true, "when": {"target": "pump", "method": "dispense"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "shaker"}}], "require": [{"left": {"state": "shaking"}, "op": "==", "right": {"value": "off"}}], "message": "Stop the shaker first."}, {"id": "pump-dispense-balance_door-19", "name": "The balance door is open for the needle", "enabled": true, "when": {"target": "pump", "method": "dispense"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "balance"}}], "require": [{"left": {"state": "balance_door"}, "op": "==", "right": {"value": "open"}}], "message": "Open the balance door first."}, {"id": "protocol-move_vial-gripper-20", "name": "The gripper is empty before a move", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [], "require": [{"left": {"state": "gripper"}, "op": "==", "right": {"value": "empty"}}], "message": "The arm already holds a vial."}, {"id": "protocol-move_vial-shaking-21", "name": "Nothing in or out of the shaker while it shakes", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"arg": "source_tray"}, "op": "==", "right": {"value": "shaker"}}], "require": [{"left": {"state": "shaking"}, "op": "==", "right": {"value": "off"}}], "message": "Stop the shaker first."}, {"id": "protocol-move_vial-shaking-22", "name": "Nothing in or out of the shaker while it shakes", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "shaker"}}], "require": [{"left": {"state": "shaking"}, "op": "==", "right": {"value": "off"}}], "message": "Stop the shaker first."}, {"id": "protocol-move_vial-balance_pan-23", "name": "One vial on the balance", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "balance"}}], "require": [{"left": {"state": "balance_pan"}, "op": "==", "right": {"value": "empty"}}], "message": "The balance already holds a vial."}, {"id": "protocol-sample-gripper-24", "name": "The gripper is empty before sampling", "enabled": true, "when": {"target": "protocol", "method": "sample"}, "if": [], "require": [{"left": {"state": "gripper"}, "op": "==", "right": {"value": "empty"}}], "message": "The arm already holds a vial."}, {"id": "protocol-sample-shaking-25", "name": "No needle into the shaker while it shakes", "enabled": true, "when": {"target": "protocol", "method": "sample"}, "if": [{"left": {"arg": "source_tray"}, "op": "==", "right": {"value": "shaker"}}], "require": [{"left": {"state": "shaking"}, "op": "==", "right": {"value": "off"}}], "message": "Stop the shaker first."}, {"id": "hot-dispense", "name": "No dispensing into a hot vial", "enabled": true, "when": {"target": "pump", "method": "dispense"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "shaker"}}], "require": [{"left": {"read": "shaker.read_temperature"}, "op": "<=", "right": {"value": 60}}], "message": "Let the shaker cool below 60 °C first."}, {"id": "hot-sample", "name": "No sampling from a hot vial", "enabled": true, "when": {"target": "protocol", "method": "sample"}, "if": [{"left": {"arg": "source_tray"}, "op": "==", "right": {"value": "shaker"}}], "require": [{"left": {"read": "shaker.read_temperature"}, "op": "<=", "right": {"value": 60}}], "message": "Let the shaker cool below 60 °C first."}, {"id": "hot-pick", "name": "No hot vial in the gripper", "enabled": true, "when": {"target": "arm", "method": "pick_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "shaker"}}], "require": [{"left": {"read": "shaker.read_temperature"}, "op": "<=", "right": {"value": 50}}], "message": "Let the shaker cool below 50 °C before picking from it."}, {"id": "pos-arm-pick_vial-index-rack", "name": "pick_vial: a position on the rack tray", "enabled": true, "when": {"target": "arm", "method": "pick_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "rack"}}, {"left": {"arg": "index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4", "B5", "B6", "C1", "C2", "C3", "C4", "C5", "C6", "D1", "D2", "D3", "D4", "D5", "D6"]}}], "message": "Not a position on the rack tray."}, {"id": "pos-arm-pick_vial-index-shaker", "name": "pick_vial: a position on the shaker tray", "enabled": true, "when": {"target": "arm", "method": "pick_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "shaker"}}, {"left": {"arg": "index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4"]}}], "message": "Not a position on the shaker tray."}, {"id": "pos-arm-pick_vial-index-hplc", "name": "pick_vial: a position on the hplc tray", "enabled": true, "when": {"target": "arm", "method": "pick_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "hplc"}}, {"left": {"arg": "index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]}}], "message": "Not a position on the hplc tray."}, {"id": "pos-arm-place_vial-index-rack", "name": "place_vial: a position on the rack tray", "enabled": true, "when": {"target": "arm", "method": "place_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "rack"}}, {"left": {"arg": "index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4", "B5", "B6", "C1", "C2", "C3", "C4", "C5", "C6", "D1", "D2", "D3", "D4", "D5", "D6"]}}], "message": "Not a position on the rack tray."}, {"id": "pos-arm-place_vial-index-shaker", "name": "place_vial: a position on the shaker tray", "enabled": true, "when": {"target": "arm", "method": "place_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "shaker"}}, {"left": {"arg": "index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4"]}}], "message": "Not a position on the shaker tray."}, {"id": "pos-arm-place_vial-index-hplc", "name": "place_vial: a position on the hplc tray", "enabled": true, "when": {"target": "arm", "method": "place_vial"}, "if": [{"left": {"arg": "tray"}, "op": "==", "right": {"value": "hplc"}}, {"left": {"arg": "index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]}}], "message": "Not a position on the hplc tray."}, {"id": "pos-pump-dispense-destination_index-rack", "name": "dispense: a position on the rack tray", "enabled": true, "when": {"target": "pump", "method": "dispense"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "rack"}}, {"left": {"arg": "destination_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "destination_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4", "B5", "B6", "C1", "C2", "C3", "C4", "C5", "C6", "D1", "D2", "D3", "D4", "D5", "D6"]}}], "message": "Not a position on the rack tray."}, {"id": "pos-pump-dispense-destination_index-shaker", "name": "dispense: a position on the shaker tray", "enabled": true, "when": {"target": "pump", "method": "dispense"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "shaker"}}, {"left": {"arg": "destination_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "destination_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4"]}}], "message": "Not a position on the shaker tray."}, {"id": "pos-pump-dispense-destination_index-hplc", "name": "dispense: a position on the hplc tray", "enabled": true, "when": {"target": "pump", "method": "dispense"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "hplc"}}, {"left": {"arg": "destination_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "destination_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"]}}], "message": "Not a position on the hplc tray."}, {"id": "pos-protocol-move_vial-source_index-rack", "name": "move_vial: a position on the rack tray", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"arg": "source_tray"}, "op": "==", "right": {"value": "rack"}}, {"left": {"arg": "source_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "source_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4", "B5", "B6", "C1", "C2", "C3", "C4", "C5", "C6", "D1", "D2", "D3", "D4", "D5", "D6"]}}], "message": "Not a position on the rack tray."}, {"id": "pos-protocol-move_vial-source_index-shaker", "name": "move_vial: a position on the shaker tray", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"arg": "source_tray"}, "op": "==", "right": {"value": "shaker"}}, {"left": {"arg": "source_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "source_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4"]}}], "message": "Not a position on the shaker tray."}, {"id": "pos-protocol-move_vial-source_index-hplc", "name": "move_vial: a position on the hplc tray", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"arg": "source_tray"}, "op": "==", "right": {"value": "hplc"}}, {"left": {"arg": "source_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "source_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]}}], "message": "Not a position on the hplc tray."}, {"id": "pos-protocol-move_vial-destination_index-rack", "name": "move_vial: a position on the rack tray", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "rack"}}, {"left": {"arg": "destination_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "destination_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4", "B5", "B6", "C1", "C2", "C3", "C4", "C5", "C6", "D1", "D2", "D3", "D4", "D5", "D6"]}}], "message": "Not a position on the rack tray."}, {"id": "pos-protocol-move_vial-destination_index-shaker", "name": "move_vial: a position on the shaker tray", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "shaker"}}, {"left": {"arg": "destination_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "destination_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4"]}}], "message": "Not a position on the shaker tray."}, {"id": "pos-protocol-move_vial-destination_index-hplc", "name": "move_vial: a position on the hplc tray", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "hplc"}}, {"left": {"arg": "destination_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "destination_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]}}], "message": "Not a position on the hplc tray."}, {"id": "pos-protocol-sample-source_index-rack", "name": "sample: a position on the rack tray", "enabled": true, "when": {"target": "protocol", "method": "sample"}, "if": [{"left": {"arg": "source_tray"}, "op": "==", "right": {"value": "rack"}}, {"left": {"arg": "source_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "source_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4", "B5", "B6", "C1", "C2", "C3", "C4", "C5", "C6", "D1", "D2", "D3", "D4", "D5", "D6"]}}], "message": "Not a position on the rack tray."}, {"id": "pos-protocol-sample-source_index-shaker", "name": "sample: a position on the shaker tray", "enabled": true, "when": {"target": "protocol", "method": "sample"}, "if": [{"left": {"arg": "source_tray"}, "op": "==", "right": {"value": "shaker"}}, {"left": {"arg": "source_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "source_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4"]}}], "message": "Not a position on the shaker tray."}, {"id": "pos-protocol-sample-source_index-hplc", "name": "sample: a position on the hplc tray", "enabled": true, "when": {"target": "protocol", "method": "sample"}, "if": [{"left": {"arg": "source_tray"}, "op": "==", "right": {"value": "hplc"}}, {"left": {"arg": "source_index"}, "op": "not in", "right": {"value": [null, ""]}}], "require": [{"left": {"arg": "source_index"}, "op": "in", "right": {"value": ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]}}], "message": "Not a position on the hplc tray."}, {"id": "hplc-volume", "name": "No more than an HPLC vial holds", "enabled": true, "when": {"target": "pump", "method": "dispense"}, "if": [{"left": {"arg": "destination_tray"}, "op": "==", "right": {"value": "hplc"}}], "require": [{"left": {"arg": "volume_ml"}, "op": "<=", "right": {"value": 1.5}}], "message": "An HPLC vial holds 1.5 mL."}, {"id": "tubes-source_tray", "name": "No tube rack without its adapter", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"state": "tube_adapter"}, "op": "!=", "right": {"value": "installed"}}], "require": [{"left": {"arg": "source_tray"}, "op": "not in", "right": {"value": ["tubes"]}}], "message": "Fit the tube adapter to the arm first."}, {"id": "tubes-destination_tray", "name": "No tube rack without its adapter", "enabled": true, "when": {"target": "protocol", "method": "move_vial"}, "if": [{"left": {"state": "tube_adapter"}, "op": "!=", "right": {"value": "installed"}}], "require": [{"left": {"arg": "destination_tray"}, "op": "not in", "right": {"value": ["tubes"]}}], "message": "Fit the tube adapter to the arm first."}]};
+const DECKS = { example: { label: `Example bench · ${EXAMPLE.rules.length} rules`, config: EXAMPLE } };
+
+// ---------- words ----------
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const plain = (s) => String(s).replace(/_/g, ' ');
+const short = (label) => String(label).replace(/\s*\(.*\)\s*$/, '');
+const fmt = (v) => (v === null ? 'None' : v === true ? 'True' : v === false ? 'False' : v === '' ? 'blank' : String(v));
+const OPS = { '==': 'is', '!=': 'is not', '<': 'below', '<=': 'at most', '>': 'above', '>=': 'at least', in: 'is one of', 'not in': 'is not one of' };
+const kindOf = (o) => ['state', 'arg', 'read', 'last', 'value'].find((k) => k in o);
+
+/** A long list of positions as the rectangle it is: A1–C5 · 15. */
+function compress(list) {
+  const items = list.filter((v) => v !== null && v !== '');
+  const pos = items.filter((v) => /^[A-Z]\d{1,2}$/.test(String(v)));
+  const names = items.filter((v) => !/^[A-Z]\d{1,2}$/.test(String(v)));
+  const parts = [];
+  if (pos.length) {
+    const rows = [...new Set(pos.map((p) => p[0]))].sort();
+    const cols = Math.max(...pos.map((p) => Number(p.slice(1))));
+    const full = pos.length === rows.length * cols && rows.length === rows[rows.length - 1].charCodeAt(0) - 64;
+    parts.push(full && pos.length > 1 ? `A1–${rows[rows.length - 1]}${cols} · ${pos.length}` : pos.length <= 4 ? pos.join(', ') : `${pos.length} positions`);
+  }
+  if (names.length) parts.push(names.length <= 3 && !pos.length ? names.map(fmt).join(' / ') : `${pos.length ? '+ ' : ''}${names.length} name${names.length > 1 ? 's' : ''}`);
+  return { text: parts.join(' ') || 'nothing', title: items.map(fmt).join(', ') };
+}
+
+function analyse(cfg) {
+  const states = cfg.states || {};
+  const stateLabel = (n) => short(states[n]?.label || plain(n));
+  const isSwitch = (n) => states[n] && !states[n].read && !(states[n].set_by || []).length;
+
+  const operand = (o) => {
+    const k = kindOf(o);
+    if (k === 'state') return `<b>${esc(stateLabel(o.state))}</b>`;
+    if (k === 'arg') return `<code>${esc(o.arg)}</code>`;
+    if (k === 'read') { const [i, ...m] = o.read.split('.'); return `<b>${esc(plain(i))}</b> ${esc(plain(m.join('.')).replace(/^(get|read) /, ''))}${o.path ? ' · ' + esc(o.path) : ''}`; }
+    if (k === 'last') return `last sent to <code>${esc(o.last)}</code>`;
+    if (Array.isArray(o.value)) { const c = compress(o.value); return `<span class="val" title="${esc(c.title)}">${esc(o.value.length <= 4 ? o.value.map(fmt).join(' / ') : c.text)}</span>`; }
+    return `<span class="val">${esc(fmt(o.value))}</span>`;
+  };
+  const clause = (c) => `${operand(c.left)} ${OPS[c.op] || c.op} ${operand(c.right)}`;
+  /** A condition on the call, as short as it can be said: "gravimetric", "source_tray = shaker". */
+  const cond = (c) => {
+    const k = kindOf(c.left);
+    const name = k === 'state' ? stateLabel(c.left.state) : k === 'arg' ? c.left.arg : c.left[k];
+    const v = c.right.value;
+    if (c.op === '==' && v === true) return name;
+    if (c.op === '==' && v === false) return `not ${name}`;
+    const right = Array.isArray(v) ? (v.length > 3 ? `one of ${v.length}` : v.map(fmt).join(' / ')) : 'value' in c.right ? fmt(v) : c.right[kindOf(c.right)];
+    return `${name} ${{ '==': '=', '!=': '≠', in: '=', 'not in': '≠', '<=': '≤', '>=': '≥' }[c.op] || c.op} ${right}`;
+  };
+  const conds = (list) => list.map(cond).join(', ');
+
+  const calls = new Map();
+  const call = (target, method) => {
+    const id = `${target}.${method}`;
+    if (!calls.has(id)) calls.set(id, { id, target, method, needs: [], reads: [], args: [], positions: [], effects: [], limits: [], rules: [] });
+    return calls.get(id);
+  };
+  const reqs = new Map();   // what must hold -> every call it holds for
+  const families = new Map(); // (call, argument, the argument that picks the tray) -> value -> positions
+  const switched = new Map(); // "while known bugs is not fixed" -> what it adds
+
+  for (const rule of cfg.rules || []) {
+    const ifs = rule.if || [];
+    const c = call(rule.when.target, rule.when.method);
+    c.rules.push(rule);
+    const sw = ifs.filter((x) => x.left.state !== undefined && isSwitch(x.left.state));
+    const rest = ifs.filter((x) => !sw.includes(x));
+    const first = rule.require[0];
+
+    // "the index is a position on the tray this other argument names"
+    if (rule.require.length === 1 && first.left.arg !== undefined && first.op === 'in' && Array.isArray(first.right.value)) {
+      const arg = first.left.arg;
+      const picker = rest.find((x) => x.left.arg !== undefined && x.left.arg !== arg && (x.op === '==' || x.op === 'in') && 'value' in x.right);
+      if (picker) {
+        const key = `${c.id}|${arg}|${picker.left.arg}`;
+        if (!families.has(key)) { families.set(key, { call: c, arg, by: picker.left.arg, entries: [] }); c.positions.push(families.get(key)); }
+        const extra = [...sw, ...rest.filter((x) => x !== picker && !(x.left.arg === arg && x.op === 'not in'))];
+        families.get(key).entries.push({ values: [].concat(picker.right.value), list: first.right.value, extra, rule });
+        continue;
+      }
+    }
+
+    const kind = kindOf(first.left);
+    const applies = { call: c, conds: rest, rule };
+    if (sw.length) {
+      const key = sw.map(clause).join(' and ');
+      if (!switched.has(key)) switched.set(key, { html: key, items: [] });
+      switched.get(key).items.push({ html: rule.require.map(clause).join(' and '), ...applies });
+    } else {
+      const sig = JSON.stringify(rule.require);
+      if (!reqs.has(sig)) reqs.set(sig, { kind, require: rule.require, html: rule.require.map(clause).join(' and '), applies: [] });
+      reqs.get(sig).applies.push(applies);
+    }
+    for (const r of rule.require) {
+      const entry = { clause: r, html: clause(r), conds: ifs, rule };
+      (kindOf(r.left) === 'state' ? c.needs : kindOf(r.left) === 'read' ? c.reads : c.args).push(entry);
+    }
+  }
+  for (const [name, s] of Object.entries(states)) for (const e of s.set_by || []) call(e.target, e.method).effects.push({ state: name, value: e.value, conds: e.if || [] });
+  for (const l of cfg.limits || []) call(l.target, l.method).limits.push(l);
+
+  const targets = [...new Set([...calls.values()].map((c) => c.target))];
+  const ordered = new Map([...calls.entries()].sort((a, b) => targets.indexOf(a[1].target) - targets.indexOf(b[1].target)));
+  calls.clear(); for (const [k, v] of ordered) calls.set(k, v);
+  return { cfg, states, stateLabel, isSwitch, calls, reqs: [...reqs.values()], families: [...families.values()], switched: [...switched.values()], clause, cond, conds };
+}
+
+// ---------- pieces ----------
+const callChip = (c, when) => `<span class="chip" data-call="${esc(c.id)}"><span class="t">${esc(c.target)}.</span>${esc(c.method)}${when ? `<span class="c">if ${esc(when)}</span>` : ''}</span>`;
+const effectText = (v) => (v && typeof v === 'object' ? (v.arg ? `= ${v.arg}` : `= result ${v.result || ''}`) : fmt(v));
+
+function reqRow(A, html, applies) {
+  const behind = applies.map((a) => `<div><span class="n">${esc(a.rule.name)}</span> · <code>${esc(a.call.id)}</code><br>${esc(a.rule.message || '')}</div>`).join('');
+  return `<div class="req" data-find="${esc((html + ' ' + applies.map((a) => a.call.id + ' ' + a.rule.name).join(' ')).replace(/<[^>]+>/g, ''))}">
+    <div class="sentence">${html}</div>
+    <div class="chips">${applies.map((a) => callChip(a.call, A.conds(a.conds))).join('')}</div>
+    <div class="count">${applies.length} rule${applies.length > 1 ? 's' : ''}</div>
+    <div class="behind">${behind}</div></div>`;
+}
+
+function positionTable(A) {
+  // One row per distinct "tray value -> positions" table; the arguments that share it are listed once.
+  const columns = [...new Set(A.families.flatMap((f) => f.entries.flatMap((e) => e.values)))];
+  const cellOf = (f, col) => f.entries.filter((e) => e.values.includes(col));
+  const rows = new Map();
+  for (const f of A.families) {
+    const sig = columns.map((col) => cellOf(f, col).map((e) => JSON.stringify([e.list, e.extra]))).join('|');
+    if (!rows.has(sig)) rows.set(sig, { f, who: [] });
+    rows.get(sig).who.push(f);
+  }
+  // What most rows say for a column, so the odd one out can be marked.
+  const usual = columns.map((col) => {
+    const seen = {};
+    for (const f of A.families) { const k = cellOf(f, col).filter((e) => !e.extra.length).map((e) => compress(e.list).text).join(); if (k) seen[k] = (seen[k] || 0) + 1; }
+    return Object.entries(seen).sort((a, b) => b[1] - a[1])[0]?.[0];
+  });
+  const body = [...rows.values()].map(({ f, who }) => {
+    const byCall = new Map();
+    for (const w of who) byCall.set(w.call.id, [...(byCall.get(w.call.id) || []), w]);
+    const names = [...byCall.entries()].map(([id, ws]) => `<div><span class="chip" data-call="${esc(id)}"><span class="t">${esc(ws[0].call.target)}.</span>${esc(ws[0].call.method)}</span> ${ws.map((w) => `<code>${esc(w.arg)}</code>`).join(', ')}</div>`).join('');
+    const cells = columns.map((col, i) => {
+      const entries = cellOf(f, col);
+      if (!entries.length) return '<td class="cell none">any</td>';
+      return `<td class="cell">${entries.map((e) => {
+        const c = compress(e.list);
+        const odd = !e.extra.length && c.text !== usual[i];
+        return `<div title="${esc(c.title)}" class="${odd ? 'odd' : ''}">${esc(c.text)}${e.extra.length ? ` <span class="when">while ${esc(A.conds(e.extra))}</span>` : ''}</div>`;
+      }).join('')}</td>`;
+    }).join('');
+    const find = who.map((w) => `${w.call.id} ${w.arg} ${w.by}`).join(' ');
+    return `<tr data-find="${esc(find)}"><td class="row who">${names}</td>${cells}</tr>`;
+  }).join('');
+  return `<div class="card scroll"><table class="pos"><thead><tr><th class="row">The position argument of<small>when the tray it names is →</small></th>${columns.map((c) => `<th>${esc(fmt(c))}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+// ---------- lenses ----------
+const LENSES = {
+  requirements: {
+    label: 'What must hold',
+    render(A) {
+      const section = (title, hint, rows) => (rows.length ? `<h2>${title} <small>${hint}</small></h2><div class="card">${rows.join('')}</div>` : '');
+      const order = Object.keys(A.states);
+      const of = (kind) => A.reqs.filter((r) => r.kind === kind);
+      const stateRows = of('state').sort((a, b) => order.indexOf(a.require[0].left.state) - order.indexOf(b.require[0].left.state) || b.applies.length - a.applies.length);
+      const nPos = A.families.reduce((n, f) => n + f.entries.length, 0);
+      return [
+        section('The deck must be in this condition', 'for these steps', stateRows.map((r) => reqRow(A, r.html, r.applies))),
+        section('A reading must be in range', 'read at the moment of the step', of('read').map((r) => reqRow(A, r.html, r.applies))),
+        A.families.length ? `<h2>A position must exist on the tray the step names <small>${nPos} rules, one table</small></h2>${positionTable(A)}` : '',
+        section('An argument is held to', '', of('arg').map((r) => reqRow(A, r.html, r.applies))),
+        ...A.switched.map((s) => {
+          const same = new Map();
+          for (const i of s.items) same.set(i.html, [...(same.get(i.html) || []), i]);
+          return section(`Only while ${s.html.replace(/<[^>]+>/g, '')}`, 'a switch a person sets on the States tab', [...same.entries()].map(([html, items]) => reqRow(A, html, items)));
+        }),
+      ].join('');
+    },
+  },
+  matrix: {
+    label: 'Steps × states',
+    render(A) {
+      const used = Object.keys(A.states).filter((n) => [...A.calls.values()].some((c) => c.needs.some((x) => x.clause.left.state === n) || c.effects.some((e) => e.state === n)));
+      const rows = [...A.calls.values()].filter((c) => c.needs.length || c.effects.length);
+      let last = '';
+      const body = rows.map((c) => {
+        const head = c.target !== last ? `<tr class="group"><td colspan="${used.length + 1}">${esc(c.target)}</td></tr>` : '';
+        last = c.target;
+        const cells = used.map((n) => {
+          const needs = c.needs.filter((x) => x.clause.left.state === n).map((x) => {
+            const v = x.clause.right.value;
+            const text = `${x.clause.op === '!=' ? 'not ' : ''}${Array.isArray(v) ? v.join(' / ') : fmt(v)}`;
+            return `<span class="need ${x.conds.length ? 'maybe' : ''}" title="${esc(x.rule.name + (x.conds.length ? ' · only if ' + A.conds(x.conds) : ''))}">${esc(text)}</span>`;
+          });
+          const sets = c.effects.filter((e) => e.state === n).map((e) => `<span class="sets ${e.conds.length ? 'maybe' : ''}" title="${e.conds.length ? 'only if ' + esc(A.conds(e.conds)) : 'always'}">→ ${esc(effectText(e.value))}</span>`);
+          return `<td class="cell">${needs.join('')}${needs.length && sets.length ? '<br>' : ''}${sets.join(' ')}</td>`;
+        }).join('');
+        return `${head}<tr class="call" data-call="${esc(c.id)}" data-find="${esc(c.id)}"><td class="row"><code>${esc(c.method)}</code></td>${cells}</tr>`;
+      }).join('');
+      return `<div class="legend"><span><span class="need">stowed</span> must be, before the step</span><span><span class="need maybe">empty</span> only for some arguments</span><span><span class="sets">→ active</span> what the step leaves</span><span class="none">Click a step for everything about it.</span></div>
+        <div class="card scroll"><table><thead><tr><th class="row">Step</th>${used.map((n) => `<th>${esc(A.stateLabel(n))}<small>${esc((A.states[n].values || []).join(' · '))}</small></th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+    },
+  },
+  step: {
+    label: 'One step',
+    render(A, ui) {
+      const all = [...A.calls.values()];
+      if (!A.calls.has(ui.call)) ui.call = (all.find((c) => c.rules.length > 6) || all[0])?.id;
+      const c = A.calls.get(ui.call);
+      let last = '';
+      const list = all.map((x) => {
+        const head = x.target !== last ? `<div class="g">${esc(x.target)}</div>` : '';
+        last = x.target;
+        return `${head}<button data-call="${esc(x.id)}" data-find="${esc(x.id)}" class="${x.id === ui.call ? 'on' : ''}"><span>${esc(x.method)}</span><span>${x.rules.length + x.limits.length}</span></button>`;
+      }).join('');
+      const when = (list) => (list.length ? ` <span class="when">if ${esc(A.conds(list))}</span>` : '');
+      const lines = (items) => items.join('') || '<div class="none">nothing</div>';
+      const limit = (l) => {
+        const range = l.min !== undefined || l.max !== undefined ? `${l.min ?? '…'} – ${l.max ?? '…'}` : l.allowed ? compress(l.allowed).text : l.tray ? `a position on ${plain(l.tray)}` : '';
+        return `<div class="line arg"><code>${esc(l.param)}</code><span><span class="val" title="${esc(l.allowed ? l.allowed.map(fmt).join(', ') : l.note || '')}">${esc(range)}${l.unit ? ' ' + esc(l.unit) : ''}</span></span></div>`;
+      };
+      return `<div class="split"><div class="card list">${list}</div><div class="card contract">
+        <h3><span class="t">${esc(c.target)}.</span>${esc(c.method)}</h3>
+        <div class="flow">
+          <div class="pane before"><h4>Before: the deck must be</h4>${lines([
+            ...c.needs.map((n) => `<div class="line">${n.html}${when(n.conds)}</div>`),
+            ...c.reads.map((n) => `<div class="line">${n.html}${when(n.conds)}</div>`)])}</div>
+          <div class="pane"><h4>Arguments it accepts</h4>${lines([
+            ...c.limits.map(limit),
+            ...c.positions.map((f) => `<div class="line arg"><code>${esc(f.arg)}</code><span>a position on the tray <code>${esc(f.by)}</code> names</span></div>`),
+            ...c.args.map((n) => `<div class="line">${n.html}${when(n.conds)}</div>`)])}</div>
+          <div class="pane after"><h4>After: it leaves</h4>${lines(c.effects.map((e) => `<div class="line"><b>${esc(A.stateLabel(e.state))}</b> <span class="sets">→ ${esc(effectText(e.value))}</span>${when(e.conds)}</div>`))}</div>
+        </div>
+        <h2 style="margin-top:18px">Made of <small>${c.rules.length} rules, ${c.limits.length} limits, ${c.effects.length} state changes</small></h2>
+        <details><summary class="none" style="cursor:pointer">show the ${c.rules.length} rules</summary><div class="behind" style="display:block;margin-top:8px">${c.rules.map((r) => `<div><span class="n">${esc(r.name)}</span><br>${esc(r.message || '')}</div>`).join('')}</div></details>
+      </div></div>`;
+    },
+  },
+  states: {
+    label: 'States',
+    render(A) {
+      const cards = Object.entries(A.states).map(([name, s]) => {
+        const calls = [...A.calls.values()];
+        const source = s.read ? `read from <code>${esc(s.read.read)}</code>` : (s.set_by || []).length ? 'tracked from the steps below' : 'a switch, set by hand';
+        const values = (s.values || []).map((v) => {
+          const setBy = calls.flatMap((c) => c.effects.filter((e) => e.state === name && e.value === v).map((e) => callChip(c, A.conds(e.conds))));
+          const neededBy = calls.flatMap((c) => c.needs.filter((n) => n.clause.left.state === name && (n.clause.op === '==' ? n.clause.right.value === v : n.clause.op === 'in' ? [].concat(n.clause.right.value).includes(v) : n.clause.op === '!=' && n.clause.right.value !== v)).map((n) => callChip(c, A.conds(n.conds))));
+          return `<div class="value"><span class="val">${esc(v)}</span>
+            ${setBy.length ? `<div class="lbl">Reached by</div><div class="chips">${setBy.join('')}</div>` : ''}
+            ${neededBy.length ? `<div class="lbl">Needed for</div><div class="chips">${neededBy.join('')}</div>` : ''}
+            ${!setBy.length && !neededBy.length ? '<div class="lbl">not used by a rule</div>' : ''}</div>`;
+        }).join('');
+        return `<div class="card state" data-find="${esc(name + ' ' + s.label)}"><h3>${esc(A.stateLabel(name))} <span class="src">${source}</span></h3><div class="values">${values}</div></div>`;
+      }).join('');
+      return `<div class="states">${cards}</div>`;
+    },
+  },
+};
+
+// ---------- page ----------
+const ui = { deck: Object.keys(DECKS)[0], lens: 'requirements', call: null, q: '' };
+// #lens=matrix in the address opens the page on that view.
+for (const [k, v] of new URLSearchParams(location.hash.slice(1))) if (k in ui && (k !== 'deck' || DECKS[v]) && (k !== 'lens' || LENSES[v])) ui[k] = v;
+const $ = (id) => document.getElementById(id);
+
+function draw() {
+  const A = analyse(DECKS[ui.deck].config);
+  const nPos = A.families.reduce((n, f) => n + f.entries.length, 0);
+  const kinds = (k) => A.reqs.filter((r) => r.kind === k);
+  const rulesOf = (list) => list.reduce((n, r) => n + r.applies.length, 0);
+  $('facts').innerHTML = `<span class="fact"><b>${A.cfg.rules.length}</b> rules on <b>${[...A.calls.values()].filter((c) => c.rules.length).length}</b> steps</span><span>read as</span>
+    <span class="fact"><b>${kinds('state').length}</b> deck conditions <span class="none">(${rulesOf(kinds('state'))})</span></span>
+    <span class="fact"><b>${kinds('read').length}</b> readings <span class="none">(${rulesOf(kinds('read'))})</span></span>
+    <span class="fact"><b>1</b> position table <span class="none">(${nPos})</span></span>
+    ${kinds('arg').length ? `<span class="fact"><b>${kinds('arg').length}</b> argument rules <span class="none">(${rulesOf(kinds('arg'))})</span></span>` : ''}
+    <span class="fact"><b>${A.switched.length}</b> switch${A.switched.length === 1 ? '' : 'es'} <span class="none">(${A.switched.reduce((n, s) => n + s.items.length, 0)})</span></span>`;
+  $('tabs').innerHTML = Object.entries(LENSES).map(([k, l]) => `<button class="tab ${k === ui.lens ? 'on' : ''}" data-lens="${k}">${l.label}</button>`).join('');
+  $('main').innerHTML = LENSES[ui.lens].render(A, ui);
+  filter();
+}
+
+function filter() {
+  const words = ui.q.toLowerCase().split(/\s+/).filter(Boolean);
+  document.querySelectorAll('[data-find]').forEach((el) => {
+    const text = el.dataset.find.toLowerCase();
+    el.classList.toggle('hide', !words.every((w) => text.includes(w)));
+  });
+}
+
+const listDecks = () => { $('deck').innerHTML = Object.entries(DECKS).map(([k, d]) => `<option value="${k}">${esc(d.label)}</option>`).join(''); $('deck').value = ui.deck; };
+listDecks();
+$('open').onclick = () => $('file').click();
+$('file').onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const config = JSON.parse(await file.text());
+    if (!Array.isArray(config.rules)) throw new Error('no "rules" list in it');
+    DECKS[file.name] = { label: `${file.name} · ${config.rules.length} rules`, config: { states: {}, limits: [], ...config } };
+    ui.deck = file.name; ui.call = null;
+    listDecks(); draw();
+  } catch (err) {
+    $('facts').innerHTML = `<span class="fact" style="color:var(--amber)">${esc(file.name)} could not be read as a safety file: ${esc(err.message)}</span>`;
+  }
+  e.target.value = '';
+};
+$('deck').onchange = (e) => { ui.deck = e.target.value; ui.call = null; draw(); };
+$('q').oninput = (e) => { ui.q = e.target.value; filter(); };
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-lens]');
+  if (tab) { ui.lens = tab.dataset.lens; return draw(); }
+  const to = e.target.closest('[data-call]');
+  if (to) { ui.call = to.dataset.call; ui.lens = 'step'; ui.q = ''; $('q').value = ''; draw(); return window.scrollTo(0, 0); }
+  const row = e.target.closest('.req');
+  if (row) row.classList.toggle('open');
+});
+draw();
+</script>
+</body>
+</html>
