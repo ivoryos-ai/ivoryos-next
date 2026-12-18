@@ -26,7 +26,8 @@ import {
   confirmDialog,
   notify,
   promptDialog, useDocumentTheme, FLOW_CONTROL_PALETTE, runtimeVarNames, mainOnlyLink,
-  blankChoiceOf, isTextType } from '@ivoryos/shared-ui';
+  blankChoiceOf, isTextType, fromLegacyWorkflow, isLegacyWorkflow, LIBRARY_INSTRUMENT, returnText,
+  type LegacyWorkflowBody } from '@ivoryos/shared-ui';
 import { isNumericType, containerProblem, WorkflowPeek, LinkNotice, countLinked, loopPath, describeUsers, type LinkUser } from '@ivoryos/shared-ui';
 
 export default function DesignerPage() {
@@ -107,28 +108,102 @@ export default function DesignerPage() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  /**
+   * A workflow exported from IvoryOS Classic, on the canvas (shared-ui legacyWorkflow.ts converts
+   * its steps; the Cloud sequence editor and the Library read old steps through the same code).
+   * A step reusing another workflow becomes a link, pinned to the library's version of it. The
+   * file carries a copy of each workflow it reuses: one this deck's library lacks is saved there
+   * when the person agrees, each before any workflow linking it, since the edge refuses a link to
+   * a workflow it does not have. What changed is said once, after.
+   */
+  const importClassic = async (json: any) => {
+    const legacy = fromLegacyWorkflow(json);
+    const notes = [...legacy.notes];
+    const library = new Map<string, any>(catalog ?? []);
+    const refs: Record<string, NonNullable<SequenceBlock['ref']>> = {};
+    const deck: Record<string, any> = { ...(deckStatus?.instruments || {}), 'Flow Control': { ...FLOW_CONTROL_PALETTE } };
+    const instruments = () => ({ ...deck, 'Library Workflows': libraryToolbox(library, deck) });
+    const pinned = (steps: any[]) => steps.map(step =>
+      step?.instrument === LIBRARY_INSTRUMENT && refs[step.action] ? { ...step, ref: refs[step.action] } : step);
+    const blocks = (steps: any[]) => toSequenceBlocks(pinned(steps), instruments());
+    // Read from the edge, not the catalogue in memory, which may not have arrived yet: saving
+    // over a workflow of the same name would add a version to someone else's workflow.
+    const inLibrary = async (name: string) => {
+      const res = await fetch(`${API_BASE}/api/workflows/${encodeURIComponent(name)}`).catch(() => null);
+      return res?.ok ? res.json().catch(() => null) : null;
+    };
+    const stepsOf = (body: any) => JSON.stringify(['prep', 'script', 'cleanup'].map(phase => (body?.[phase] || []).map((s: any) =>
+      [String(s.instrument || '').replace(/^deck\./, ''), s.action ?? s.method, s.args ?? s.params ?? {}])));
+
+    const missing = [];
+    for (const workflow of legacy.workflows) {
+      const body = await inLibrary(workflow.name);
+      if (!body) { missing.push(workflow); continue; }
+      library.set(workflow.name, { summary: { name: workflow.name, version: body.version, body_hash: body.body_hash }, body });
+      refs[workflow.name] = { name: workflow.name, version: body.version, body_hash: body.body_hash, mode: 'pinned' };
+      const differs = stepsOf(body) !== stepsOf(toSavedWorkflow(workflow));
+      notes.push(`It links to ${workflow.name} in this deck's library (v${body.version})${differs ? ', whose steps differ from the copy in the file' : ''}.`);
+    }
+    if (missing.length) {
+      const names = missing.map(w => w.name).join(', ');
+      const one = missing.length === 1;
+      const choice = await chooseDialog({
+        title: one ? 'Save the workflow it reuses?' : 'Save the workflows it reuses?',
+        message: `This workflow reuses ${names}, which this deck's library does not have. The file carries ${one ? 'a copy' : 'a copy of each'}: saved to the library, ${one ? 'it runs' : 'they run'} as a linked step.`,
+        actions: [{ id: 'later', label: 'Not now', kind: 'cancel' }, { id: 'save', label: 'Save to library', kind: 'primary' }],
+      });
+      const saved: string[] = [];
+      for (const workflow of choice === 'save' ? missing : []) {
+        const body = toSavedWorkflow(workflow);
+        const res = await fetch(`${API_BASE}/api/workflows/${encodeURIComponent(workflow.name)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...body, note: 'Imported from IvoryOS Classic' }),
+        });
+        const answer = await res.json().catch(() => ({}));
+        if (!res.ok || !answer.body) {
+          notes.push(`${workflow.name} could not be saved: ${answer.error || `the deck answered ${res.status}`}.`);
+          continue;
+        }
+        putSavedWorkflow(workflow.name, answer.body);
+        library.set(workflow.name, { summary: { name: workflow.name, version: answer.version, body_hash: answer.body_hash }, body: answer.body });
+        refs[workflow.name] = { name: workflow.name, version: answer.version, body_hash: answer.body_hash, mode: 'pinned' };
+        saved.push(workflow.name);
+      }
+      if (saved.length) notes.push(`Saved to this deck's library: ${saved.join(', ')}.`);
+      const unsaved = missing.filter(w => !saved.includes(w.name)).map(w => w.name);
+      if (unsaved.length) {
+        notes.push(`${unsaved.join(', ')} ${unsaved.length === 1 ? 'is' : 'are'} not in this deck's library, so the steps that reuse ${unsaved.length === 1 ? 'it' : 'them'} cannot run until ${unsaved.length === 1 ? 'it is' : 'they are'} saved there.`);
+      }
+    }
+
+    function toSavedWorkflow(workflow: LegacyWorkflowBody) {
+      return buildSavedBody(workflow.name, workflow.description, blocks(workflow.prep), blocks(workflow.script), blocks(workflow.cleanup));
+    }
+
+    setPrepSequence(blocks(legacy.prep));
+    setSequence(blocks(legacy.script));
+    setCleanupSequence(blocks(legacy.cleanup));
+    if (legacy.name) setCurrentWorkflowName(legacy.name);
+    if (legacy.description) setCurrentWorkflowDescription(legacy.description);
+    if (notes.length) await notify(notes.join('\n\n'), { title: 'Imported from IvoryOS Classic' });
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       try {
         const json = JSON.parse(event.target?.result as string);
 
-        // Auto-migrate legacy sequence format. Shared with the Cloud sequence editor and the
-        // Library page so an imported workflow means the same thing in all three (AGENTS.md #3).
-        const migrateBlocks = (blocks: any[]): SequenceBlock[] =>
-          toSequenceBlocks(blocks, statusData?.instruments || {});
-
         let newPrep, newSeq, newClean, name = '';
 
-        if (json.script_dict) {
-          // Legacy format detected
-          newPrep = migrateBlocks(json.script_dict.prep || []);
-          newSeq = migrateBlocks(json.script_dict.script || []);
-          newClean = migrateBlocks(json.script_dict.cleanup || []);
-          name = json.name || '';
+        if (isLegacyWorkflow(json)) {
+          if (fileInputRef.current) fileInputRef.current.value = '';
+          await importClassic(json);
+          return;
         } else {
           // New format
           newPrep = json.prep || [];
@@ -173,22 +248,29 @@ export default function DesignerPage() {
 
   // Fetch status on mount
   useEffect(() => {
-    // Load saved sequence if exists
+    // Load saved sequence if exists. What a step saves is text: a canvas imported before the
+    // original IvoryOS's lists were converted holds one, which stopped this page drawing at all.
+    const stored = (text: string): SequenceBlock[] => {
+      const blocks = JSON.parse(text);
+      return Array.isArray(blocks)
+        ? blocks.map(b => (b && Array.isArray(b.returnVar) ? { ...b, returnVar: returnText(b.returnVar) } : b))
+        : [];
+    };
     const savedSeq = localStorage.getItem('ivoryos_sequence');
     if (savedSeq) {
       try {
-        setSequence(JSON.parse(savedSeq));
+        setSequence(stored(savedSeq));
       } catch (e) {
         console.error(e);
       }
     }
     const savedPrepSeq = localStorage.getItem('ivoryos_prep_sequence');
     if (savedPrepSeq) {
-      try { setPrepSequence(JSON.parse(savedPrepSeq)); } catch (e) { console.error(e); }
+      try { setPrepSequence(stored(savedPrepSeq)); } catch (e) { console.error(e); }
     }
     const savedCleanupSeq = localStorage.getItem('ivoryos_cleanup_sequence');
     if (savedCleanupSeq) {
-      try { setCleanupSequence(JSON.parse(savedCleanupSeq)); } catch (e) { console.error(e); }
+      try { setCleanupSequence(stored(savedCleanupSeq)); } catch (e) { console.error(e); }
     }
     const editingWf = localStorage.getItem('ivoryos_editing_workflow');
     if (editingWf) {

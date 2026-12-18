@@ -126,26 +126,57 @@ export const wholeReference = (value: unknown): string | null => {
  * `#x + 5` -> `x + 5`: in an expression a variable is written by name, as in an If condition. A
  * value that starts with '#' is a reference to one variable everywhere in the app (the Configure
  * columns, the optimizer, a link's arguments all read it so), so an expression must not.
- * Quoted text is left alone, and so is a lone `#name`.
+ * Quoted text is left alone, except what is inside an f-string's braces (`f"{#name}_A1"`, which
+ * Python refuses with the `#`), and so is a lone `#name`.
  */
 export function withoutReferenceMarks(expression: string): string {
-  if (wholeReference(expression)) return expression;
+  return referenceMarks(expression).text;
+}
+
+/**
+ * `withoutReferenceMarks`, with the names whose `#` it took away, in order. Those are the names
+ * the expression now reads by name: for the original IvoryOS, a `#name` nothing earlier saved was
+ * a value filled in at run time, which an expression here cannot read until a step saves it.
+ * Mirrored by `referenceMarks` in desktop/src/hubCatalog.js.
+ */
+export function referenceMarks(expression: string): { text: string; names: string[] } {
+  const names: string[] = [];
+  if (wholeReference(expression)) return { text: expression, names };
   let out = '';
   let quote: string | null = null;
+  let fString = false;
+  let depth = 0; // inside an f-string's braces, where the text is an expression again
   for (let i = 0; i < expression.length; i++) {
     const ch = expression[i];
-    if (quote) {
+    if (quote && depth === 0) {
       out += ch;
       if (ch === '\\' && i + 1 < expression.length) out += expression[++i];
-      else if (ch === quote) quote = null;
+      else if (fString && ch === '{') {
+        if (expression[i + 1] === '{') out += expression[++i];
+        else depth = 1;
+      } else if (ch === quote) { quote = null; fString = false; }
+      continue;
+    }
+    if (quote) {
+      if (ch === '{') depth += 1;
+      else if (ch === '}') depth -= 1;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
+      const prefix = /(?:^|[^\w])([rRbBuUfF]{1,2})$/.exec(out);
+      fString = !!prefix && /f/i.test(prefix[1]);
       out += ch;
-    } else if (!(ch === '#' && /^\s*[A-Za-z_]/.test(expression.slice(i + 1)))) {
-      out += ch;
+      continue;
     }
+    if (ch === '#') {
+      const name = /^\s*([A-Za-z_]\w*)/.exec(expression.slice(i + 1));
+      if (name) {
+        if (!names.includes(name[1])) names.push(name[1]);
+        continue;
+      }
+    }
+    out += ch;
   }
-  return out;
+  return { text: out, names };
 }
 
 /**
@@ -221,12 +252,37 @@ type LegacyStep = { instrument: string; action: string; args: Record<string, any
 const pythonText = (value: unknown): string =>
   typeof value === 'boolean' ? (value ? 'True' : 'False') : value === null || value === undefined ? 'None' : String(value);
 
+/** What a User input can ask for (FLOW_CONTROL_SCHEMAS.User_Input.input_type). */
+const INPUT_TYPES = ['str', 'int', 'float', 'bool'];
+
+const LEGACY_BLOCKS: Record<string, Record<string, string>> = {
+  if: { if: 'If', else: 'Else', endif: 'End_If' },
+  while: { while: 'While', endwhile: 'End_While' },
+};
+
+/**
+ * An If or While condition of the original IvoryOS's, as the edge reads one: Python, naming each
+ * variable without `#` (it evaluates the text, where `#` starts a comment). `names` are the ones
+ * that were written with it. A blank condition was True for an If and False for a While.
+ */
+export function legacyCondition(statement: unknown, method: 'If' | 'While'): { text: string; names: string[] } {
+  const written = statement === undefined || statement === null ? '' : pythonText(statement).trim();
+  if (!written) return { text: method === 'If' ? 'True' : 'False', names: [] };
+  const lone = wholeReference(written);
+  if (lone) return { text: lone, names: [lone] };
+  const marks = referenceMarks(written);
+  return { text: marks.text.trim(), names: marks.names };
+}
+
 /**
  * The original IvoryOS's built-in pseudo-instruments as this app's Flow Control steps, in saved
  * shape, or null for any other step. `wait` is a Sleep, `pause` a User input with nothing to save,
- * and `variable` and `math_variable` (`{instrument: 'variable', action: <name>, args: {statement},
- * arg_types: {statement: <type>}}`) are one Set variable. Without this they arrived as a step on an
- * instrument called "variable", which no deck has.
+ * `input` one that saves the answer, `comment` a Comment, `if`/`else`/`endif` and
+ * `while`/`endwhile` the If and While steps, and `variable` and `math_variable`
+ * (`{instrument: 'variable', action: <name>, args: {statement}, arg_types: {statement: <type>}}`)
+ * are one Set variable. Without this they arrived as a step on an instrument called "variable",
+ * which no deck has. `repeat` and a reused workflow's step become several steps or a link, so they
+ * are converted with the steps around them (`fromLegacyWorkflow`, legacyWorkflow.ts).
  *
  * The old runner read a `str` variable as text, except a quoted or f-string statement, which it
  * evaluated; a math step it always evaluated, and never converted a `str` one. So those become
@@ -237,7 +293,26 @@ const pythonText = (value: unknown): string =>
  */
 export function fromLegacyBuiltIn(saved: any): LegacyStep | null {
   const instrument = String(saved?.instrument || '');
+  const action = String(saved?.action ?? '');
   const statement = saved?.args?.statement;
+  const block = LEGACY_BLOCKS[instrument]?.[action];
+  if (block === 'If' || block === 'While') {
+    return { instrument: 'Flow_Control', action: block, args: { condition: legacyCondition(statement, block).text }, arg_types: { condition: 'str' } };
+  }
+  if (block) return { instrument: 'Flow_Control', action: block, args: {}, arg_types: {} };
+  if (instrument === 'comment' && action === 'comment') {
+    return { instrument: 'Flow_Control', action: 'Comment', args: { message: statement === undefined || statement === null ? '' : String(statement) }, arg_types: { message: 'str' } };
+  }
+  if (instrument === 'input') {
+    // `action` is the name the answer is saved under, `statement` the question, and the
+    // statement's type the answer's: the old runner asked for that type.
+    const name = action.trim();
+    const declared = String(saved?.arg_types?.statement || 'str');
+    const prompt = statement === undefined || statement === null ? '' : String(statement);
+    return name
+      ? { instrument: 'Flow_Control', action: 'User_Input', args: { prompt, variable_name: name, input_type: INPUT_TYPES.includes(declared) ? declared : 'str' }, arg_types: { prompt: 'str', variable_name: 'str', input_type: 'str' } }
+      : { instrument: 'Flow_Control', action: 'User_Input', args: { prompt }, arg_types: { prompt: 'str' } };
+  }
   if (instrument === 'wait') {
     const seconds = Number(statement);
     return { instrument: 'Flow_Control', action: 'Sleep', args: { duration_seconds: Number.isFinite(seconds) ? seconds : statement }, arg_types: { duration_seconds: 'float' } };
@@ -259,4 +334,20 @@ export function fromLegacyBuiltIn(saved: any): LegacyStep | null {
     args: { variable_name: String(saved?.action || ''), value, type },
     arg_types: { variable_name: 'str', value: 'str', type: 'str' },
   };
+}
+
+/**
+ * The names a step of the original IvoryOS's reads by name once converted, having been written
+ * with `#`: an If or While condition's, and a calculation's. For the old runner such a name, when
+ * nothing earlier had saved it, was a value filled in at run time (a column of the run's table);
+ * here an expression cannot read one, so the import reads it first with a Set variable step.
+ */
+export function legacyNamesRead(saved: any): string[] {
+  const instrument = String(saved?.instrument || '');
+  const block = LEGACY_BLOCKS[instrument]?.[String(saved?.action ?? '')];
+  if (block === 'If' || block === 'While') return legacyCondition(saved?.args?.statement, block).names;
+  if (instrument !== 'variable' && instrument !== 'math_variable') return [];
+  const step = fromLegacyBuiltIn(saved);
+  if (!step || wholeReference(step.args.value) || step.args.type === 'str') return [];
+  return referenceMarks(pythonText(saved?.args?.statement)).names;
 }

@@ -1,5 +1,5 @@
 {
-  "about": "The original IvoryOS's built-in steps and the Flow Control step each becomes. Read by packages/shared-ui/test/legacySteps.test.mjs (fromLegacyBuiltIn, the Designer's JSON import) and desktop/test/hubCatalog.test.js (builtInStep, Hub templates), so the two conversions cannot come to disagree.",
+  "about": "The original IvoryOS's built-in steps and the Flow Control step each becomes (`cases`, one step at a time), and lists of its steps converted together (`sequences`: repeat loops, reused workflows, list returns, values read by name). Read by packages/shared-ui/test/legacySteps.test.mjs (fromLegacyBuiltIn and fromLegacySteps, the Designer's JSON import) and desktop/test/hubCatalog.test.js (builtInStep and fromLegacySteps, Hub templates), so the two conversions cannot come to disagree. A sequence's expected steps name only the keys compared.",
   "cases": [
     {
       "name": "wait is a Sleep",
@@ -67,9 +67,198 @@
       "expected": { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "wells", "value": "[1, 2]", "type": "auto" }, "arg_types": { "variable_name": "str", "value": "str", "type": "str" } }
     },
     {
+      "name": "an f-string text variable names its variables without #, inside the braces too",
+      "legacy": { "instrument": "variable", "action": "label", "args": { "statement": "f\"{#name}_A1\"" }, "arg_types": { "statement": "str" } },
+      "expected": { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "label", "value": "f\"{name}_A1\"", "type": "auto" }, "arg_types": { "variable_name": "str", "value": "str", "type": "str" } }
+    },
+    {
+      "name": "a comment is a Comment",
+      "legacy": { "instrument": "comment", "action": "comment", "args": { "statement": "Flush the line" }, "arg_types": { "statement": "str" } },
+      "expected": { "instrument": "Flow_Control", "action": "Comment", "args": { "message": "Flush the line" }, "arg_types": { "message": "str" } }
+    },
+    {
+      "name": "an input is a User input that saves the answer, as the type it asked for",
+      "legacy": { "instrument": "input", "action": "operator", "args": { "statement": "Operator initials?" }, "arg_types": { "statement": "str" }, "return": "operator" },
+      "expected": { "instrument": "Flow_Control", "action": "User_Input", "args": { "prompt": "Operator initials?", "variable_name": "operator", "input_type": "str" }, "arg_types": { "prompt": "str", "variable_name": "str", "input_type": "str" } }
+    },
+    {
+      "name": "an input of a type a User input cannot ask for asks for text",
+      "legacy": { "instrument": "input", "action": "wells", "args": { "statement": "Which wells?" }, "arg_types": { "statement": "list" } },
+      "expected": { "instrument": "Flow_Control", "action": "User_Input", "args": { "prompt": "Which wells?", "variable_name": "wells", "input_type": "str" }, "arg_types": { "prompt": "str", "variable_name": "str", "input_type": "str" } }
+    },
+    {
+      "name": "an int input",
+      "legacy": { "instrument": "input", "action": "count", "args": { "statement": "How many?" }, "arg_types": { "statement": "int" } },
+      "expected": { "instrument": "Flow_Control", "action": "User_Input", "args": { "prompt": "How many?", "variable_name": "count", "input_type": "int" }, "arg_types": { "prompt": "str", "variable_name": "str", "input_type": "str" } }
+    },
+    {
+      "name": "an if is an If, its condition naming variables without #",
+      "legacy": { "instrument": "if", "action": "if", "args": { "statement": "#score > 0.5 and done" }, "arg_types": { "statement": "" } },
+      "expected": { "instrument": "Flow_Control", "action": "If", "args": { "condition": "score > 0.5 and done" }, "arg_types": { "condition": "str" } }
+    },
+    {
+      "name": "an if on one variable",
+      "legacy": { "instrument": "if", "action": "if", "args": { "statement": "#ready" } },
+      "expected": { "instrument": "Flow_Control", "action": "If", "args": { "condition": "ready" }, "arg_types": { "condition": "str" } }
+    },
+    {
+      "name": "a blank if was True",
+      "legacy": { "instrument": "if", "action": "if", "args": { "statement": "" } },
+      "expected": { "instrument": "Flow_Control", "action": "If", "args": { "condition": "True" }, "arg_types": { "condition": "str" } }
+    },
+    {
+      "name": "an else",
+      "legacy": { "instrument": "if", "action": "else", "args": {} },
+      "expected": { "instrument": "Flow_Control", "action": "Else", "args": {}, "arg_types": {} }
+    },
+    {
+      "name": "an endif",
+      "legacy": { "instrument": "if", "action": "endif", "args": {} },
+      "expected": { "instrument": "Flow_Control", "action": "End_If", "args": {}, "arg_types": {} }
+    },
+    {
+      "name": "a while is a While",
+      "legacy": { "instrument": "while", "action": "while", "args": { "statement": "score < 0.2" } },
+      "expected": { "instrument": "Flow_Control", "action": "While", "args": { "condition": "score < 0.2" }, "arg_types": { "condition": "str" } }
+    },
+    {
+      "name": "a blank while was False",
+      "legacy": { "instrument": "while", "action": "while", "args": {} },
+      "expected": { "instrument": "Flow_Control", "action": "While", "args": { "condition": "False" }, "arg_types": { "condition": "str" } }
+    },
+    {
+      "name": "an endwhile",
+      "legacy": { "instrument": "while", "action": "endwhile", "args": {} },
+      "expected": { "instrument": "Flow_Control", "action": "End_While", "args": {}, "arg_types": {} }
+    },
+    {
+      "name": "a repeat needs the steps around it",
+      "legacy": { "instrument": "repeat", "action": "repeat", "args": { "statement": 3 } },
+      "expected": null
+    },
+    {
       "name": "an instrument step is not a built-in",
       "legacy": { "instrument": "deck.pump", "action": "prime", "args": {} },
       "expected": null
+    }
+  ],
+  "sequences": [
+    {
+      "name": "a repeat loop is a While loop counting with a variable of its own",
+      "legacy": [
+        { "instrument": "variable", "action": "n", "args": { "statement": 3 }, "arg_types": { "statement": "int" } },
+        { "instrument": "repeat", "action": "repeat", "args": { "statement": "#n" }, "arg_types": { "statement": "int" } },
+        { "instrument": "deck.pump", "action": "prime", "args": {} },
+        { "instrument": "repeat", "action": "endrepeat", "args": {} }
+      ],
+      "expected": [
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "n", "value": "3", "type": "int" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "repeat_i", "value": "0", "type": "int" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "While", "args": { "condition": "repeat_i < n" }, "batch_action": false },
+        { "instrument": "deck.pump", "action": "prime", "args": {} },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "repeat_i", "value": "repeat_i + 1", "type": "int" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "End_While", "args": {}, "batch_action": false }
+      ]
+    },
+    {
+      "name": "a repeat count filled in at run time is read first",
+      "legacy": [
+        { "instrument": "repeat", "action": "repeat", "args": { "statement": "#times" } },
+        { "instrument": "deck.pump", "action": "prime", "args": {} },
+        { "instrument": "repeat", "action": "endrepeat", "args": {} }
+      ],
+      "expected": [
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "times", "value": "#times", "type": "auto" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "repeat_i", "value": "0", "type": "int" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "While", "args": { "condition": "repeat_i < times" }, "batch_action": false },
+        { "instrument": "deck.pump", "action": "prime" },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "repeat_i", "value": "repeat_i + 1", "type": "int" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "End_While", "args": {}, "batch_action": false }
+      ]
+    },
+    {
+      "name": "loops in loops count with names the workflow does not use",
+      "legacy": [
+        { "instrument": "variable", "action": "repeat_i", "args": { "statement": 1 }, "arg_types": { "statement": "int" } },
+        { "instrument": "repeat", "action": "repeat", "args": { "statement": 2 } },
+        { "instrument": "repeat", "action": "repeat", "args": { "statement": "4" } },
+        { "instrument": "deck.pump", "action": "prime", "args": {} },
+        { "instrument": "repeat", "action": "endrepeat", "args": {} },
+        { "instrument": "repeat", "action": "endrepeat", "args": {} }
+      ],
+      "expected": [
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "repeat_i", "value": "1", "type": "int" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "repeat_i_2", "value": "0", "type": "int" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "While", "args": { "condition": "repeat_i_2 < 2" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "repeat_i_3", "value": "0", "type": "int" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "While", "args": { "condition": "repeat_i_3 < 4" }, "batch_action": false },
+        { "instrument": "deck.pump", "action": "prime" },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "repeat_i_3", "value": "repeat_i_3 + 1", "type": "int" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "End_While", "args": {}, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "repeat_i_2", "value": "repeat_i_2 + 1", "type": "int" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "End_While", "args": {}, "batch_action": false }
+      ]
+    },
+    {
+      "name": "a condition reading a value filled in at run time reads it first, once",
+      "legacy": [
+        { "instrument": "if", "action": "if", "args": { "statement": "#threshold < 5" } },
+        { "instrument": "deck.pump", "action": "prime", "args": {} },
+        { "instrument": "if", "action": "endif", "args": {} },
+        { "instrument": "while", "action": "while", "args": { "statement": "#threshold > 9" } },
+        { "instrument": "while", "action": "endwhile", "args": {} }
+      ],
+      "expected": [
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "threshold", "value": "#threshold", "type": "auto" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "If", "args": { "condition": "threshold < 5" }, "batch_action": false },
+        { "instrument": "deck.pump", "action": "prime" },
+        { "instrument": "Flow_Control", "action": "End_If", "args": {}, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "While", "args": { "condition": "threshold > 9" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "End_While", "args": {}, "batch_action": false }
+      ]
+    },
+    {
+      "name": "a calculation reading a value an earlier step saved reads it as it is",
+      "legacy": [
+        { "instrument": "deck.balance", "action": "weigh", "args": {}, "return": "mass" },
+        { "instrument": "math_variable", "action": "half", "args": { "statement": "#mass / 2" }, "arg_types": { "statement": "float" }, "batch_action": true }
+      ],
+      "expected": [
+        { "instrument": "deck.balance", "action": "weigh", "return": "mass" },
+        { "instrument": "Flow_Control", "action": "Set_Variable", "args": { "variable_name": "half", "value": "mass / 2", "type": "float" }, "batch_action": true }
+      ]
+    },
+    {
+      "name": "a list return saves the result's elements by position",
+      "legacy": [
+        { "instrument": "deck.hplc", "action": "run", "args": {}, "return": ["area", "", "height"] }
+      ],
+      "expected": [
+        { "instrument": "deck.hplc", "action": "run", "return": "area, height", "return_bindings": [{ "path": "0", "var": "area" }, { "path": "2", "var": "height" }] }
+      ]
+    },
+    {
+      "name": "a reused workflow's step is a link, a value saved under another name a pointer",
+      "legacy": [
+        { "instrument": "workflows", "action": "dose_and_score", "args": { "mg": "#mg_2" }, "return": ["", "score_2"], "batch_action": false, "workflow": [{ "instrument": "deck.sdl", "action": "dose", "args": { "mg": "#mg" }, "return": "mass" }, { "instrument": "deck.sdl", "action": "analyze", "args": {}, "return": "score" }] },
+        { "instrument": "if", "action": "if", "args": { "statement": "#score_2 > 1" } },
+        { "instrument": "if", "action": "endif", "args": {} }
+      ],
+      "expected": [
+        { "instrument": "Library Workflows", "action": "dose_and_score", "args": { "mg": "#mg_2" }, "return": "", "return_bindings": [{ "path": "score", "var": "score_2" }], "ref": { "name": "dose_and_score", "mode": "latest" } },
+        { "instrument": "Flow_Control", "action": "If", "args": { "condition": "score_2 > 1" }, "batch_action": false },
+        { "instrument": "Flow_Control", "action": "End_If", "args": {}, "batch_action": false }
+      ]
+    },
+    {
+      "name": "a disabled step is left out",
+      "legacy": [
+        { "instrument": "deck.pump", "action": "prime", "args": {}, "disabled": true },
+        { "instrument": "comment", "action": "comment", "args": { "statement": "kept" } }
+      ],
+      "expected": [
+        { "instrument": "Flow_Control", "action": "Comment", "args": { "message": "kept" }, "batch_action": false }
+      ]
     }
   ]
 }
