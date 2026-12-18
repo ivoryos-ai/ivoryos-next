@@ -403,7 +403,7 @@ const LENSES = {
 
 // ---------- page ----------
 const ui = { deck: Object.keys(DECKS)[0], lens: 'requirements', call: null, q: '' };
-// #lens=matrix&deck=cryspy opens the page there.
+// #lens=matrix in the address opens the page on that view.
 for (const [k, v] of new URLSearchParams(location.hash.slice(1))) if (k in ui && (k !== 'deck' || DECKS[v]) && (k !== 'lens' || LENSES[v])) ui[k] = v;
 const $ = (id) => document.getElementById(id);
 
